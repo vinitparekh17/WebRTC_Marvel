@@ -1,0 +1,8 @@
+// node src/car/dev/shoot.mjs shots.json [filter]   shots: { size:[w,h], shots:[{ out, pos, look, fov, driver, state, ... }] }
+import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs'; import { createServer } from 'vite'; import fs from 'node:fs'; import path from 'node:path';
+const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')), root = path.resolve(import.meta.dirname, '../../..'), only = process.argv[3]?.split(',');
+const s = await createServer({ root, cacheDir: '/tmp/hgp-vite-car', logLevel: 'error', server: { port: 6300 + Math.floor(Math.random() * 90), hmr: false, watch: null } }); await s.listen();
+const b = await chromium.launch(), p = await b.newPage({ viewport: { width: spec.size[0], height: spec.size[1] } }); let err = 0; p.on('pageerror', (e) => { err++; console.error('PAGEERROR', e.stack); }); p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|ReadPixels/.test(m.text())) { console.error(m.text().slice(0, 2500)); if (m.type() === 'error') err++; } });
+try { p.setDefaultTimeout(300000); await p.goto(s.resolvedUrls.local[0] + 'src/car/dev/studio.html' + (spec.query || '')); await p.waitForFunction(() => window.ready || document.title === 'x');
+  for (const o of spec.shots) { if (only && !only.some((k) => o.out.includes(k))) continue; const t = Date.now(), i = await p.evaluate((o) => window.shoot(o), o); fs.mkdirSync('shots/car', { recursive: true }); await p.screenshot({ path: `shots/car/${o.out}.png` }); console.log(o.out, JSON.stringify(i), Date.now() - t + 'ms'); if (err) break; }
+} finally { await b.close(); await s.close(); } process.exit(err ? 1 : 0);
