@@ -1,0 +1,1 @@
+export function createRace({ cars, track, laps }) { let t = 0; const r = { phase: 'grid', lights: 0, laps, time: 0, order: cars.slice(), skipCountdown() { t = 9; }, step(dt) { t += dt; r.lights = Math.min(5, Math.floor(t)); if (t > 6) { r.phase = 'racing'; r.time += dt; } } }; return r; }

@@ -1,0 +1,1 @@
+export function createInput() { const k = new Set(); addEventListener('keydown', (e) => k.add(e.code)); addEventListener('keyup', (e) => k.delete(e.code)); return { update() {}, read() { return { steer: (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0), throttle: +k.has('ArrowUp'), brake: +k.has('ArrowDown') }; } }; }

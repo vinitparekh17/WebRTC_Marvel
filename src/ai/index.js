@@ -1,0 +1,1 @@
+export function createDriverAI({ car, track }) { return { update() { const p = track.point(car.s + 15 + car.speed * 0.3, 0), d = Math.atan2(p.x - car.pos.x, p.z - car.pos.z) - car.yaw, e = Math.atan2(Math.sin(d), Math.cos(d)); return { steer: Math.max(-1, Math.min(1, -e * 3)), throttle: car.speed < 35 ? 1 : 0, brake: 0 }; } }; }
