@@ -1,0 +1,1 @@
+{ "name": "Halcyon GP Controller", "short_name": "Halcyon Pad", "start_url": "/pad", "scope": "/", "display": "fullscreen", "orientation": "landscape", "background_color": "#0a1319", "theme_color": "#0a1319", "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

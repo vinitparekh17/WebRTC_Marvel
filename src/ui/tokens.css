@@ -1,0 +1,7 @@
+@import '@fontsource-variable/archivo/wdth.css';
+:root {
+  --ink: #0a1319; --ink-2: #101d25; --ink-3: #1a2a34; --line: rgba(243, 236, 224, .16); --line-2: rgba(243, 236, 224, .34);
+  --paper: #f5efe4; --dim: rgba(245, 239, 228, .7); --faint: rgba(245, 239, 228, .46);
+  --orange: #ff7a3d; --teal: #35c6d6; --amber: #ffc04a; --red: #f0442f;
+  --font: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+}

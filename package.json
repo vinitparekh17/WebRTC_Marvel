@@ -17,6 +17,7 @@
   },
   "homepage": "https://github.com/vinitparekh17/WebRTC_Marvel#readme",
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.2",
     "n8ao": "^2.1.2",
     "postprocessing": "^6.39.7",
     "qrcode": "^1.5.4",
