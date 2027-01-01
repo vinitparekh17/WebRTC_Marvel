@@ -1,15 +1,17 @@
 // Sponsor and signage atlas (all brands invented), drawn once on a canvas.
+import { TEAMS } from '../core/config.js';
 import * as THREE from 'three';
 import { rng } from '../core/noise.js';
 
 const HEAVY = '"Arial Black", "Helvetica Neue", Arial, sans-serif', SERIF = 'Georgia, "Times New Roman", serif', SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 // name, background, ink, accent, font, weight/style, letter spacing em, glyph
+// the first six are the teams' title sponsors, so a board always matches its car
 const BRANDS = [
-  ['SOLENTE', '#8a1236', '#f4efe6', '#8fd3c4', SERIF, 'italic 700', 0.06, 'sun'], ['FJORDNET', '#0b1f4b', '#e9f1ff', '#38e1c6', SANS, '700', 0.1, 'peaks'], ['BRAMLEY', '#0f5c3f', '#e8d9a8', '#ff6a13', SERIF, '700', 0.14, 'leaf'], ['OHMAREL', '#101216', '#e6ff2a', '#8b93a1', HEAVY, 'italic 900', 0.02, 'bolt'],
-  ['CIMELINE', '#e9ecef', '#5a3fc0', '#ff9a62', SANS, '300', 0.22, 'peaks'], ['KOMOREBI', '#d9a11e', '#22305c', '#f0e6d0', HEAVY, '900', 0.04, 'dots'], ['COSTA HALCYON', '#0b6b74', '#f1ece0', '#f2a93b', SERIF, 'italic 700', 0.08, 'wing'], ['TESSERINE', '#f3c318', '#141414', '#141414', HEAVY, 'italic 900', 0.03, 'ring'],
-  ['ORRERY 1871', '#12241d', '#d8c48a', '#d8c48a', SERIF, '400', 0.2, 'ring'], ['PELAGO AIR', '#e9e6dc', '#0c3c78', '#e0482e', SANS, 'italic 700', 0.05, 'wing'], ['LUMENARC', '#2a1147', '#f7f2ff', '#ff5fa2', SANS, '300', 0.26, 'sun'], ['QUILLON', '#e9e6dc', '#101010', '#c0301c', SERIF, '700', 0.18, 'bars'],
-  ['NIMBUS+VALE', '#7a8f9c', '#ffffff', '#12202a', SANS, '700', 0.04, 'dots'], ['ZEPHRA', '#d81e5b', '#ffffff', '#ffd23f', HEAVY, 'italic 900', 0.08, 'bars'], ['OKTAV', '#141414', '#ffffff', '#ff5a1f', HEAVY, '900', 0.3, 'dots'], ['VERDELLA', '#e4eadb', '#285c2c', '#e2a12d', SERIF, 'italic 400', 0.1, 'leaf'],
-  ['HALCYON GP', '#c0301c', '#f1ece0', '#0b2f3a', HEAVY, 'italic 900', 0.06, 'wing'], ['MERIDIAN 9', '#083d77', '#ebebd3', '#f4d35e', SANS, '700', 0.12, 'ring'], ['TARN & HOLT', '#3b2a20', '#efe3cf', '#c98b4a', SERIF, '700', 0.08, 'bars'], ['AXIOMA', '#e9e6dc', '#e0482e', '#101820', HEAVY, '900', 0.16, 'bolt'],
+  [TEAMS[0].sponsor, '#8a1236', '#f4efe6', '#8fd3c4', SERIF, 'italic 700', 0.06, 'sun'], [TEAMS[1].sponsor, '#0b1f4b', '#e9f1ff', '#38e1c6', SANS, '700', 0.1, 'peaks'], [TEAMS[2].sponsor, '#0f5c3f', '#e8d9a8', '#ff6a13', SERIF, '700', 0.14, 'leaf'], [TEAMS[3].sponsor, '#101216', '#e6ff2a', '#8b93a1', HEAVY, 'italic 900', 0.02, 'bolt'],
+  [TEAMS[4].sponsor, '#e9ecef', '#5a3fc0', '#ff9a62', SANS, '300', 0.22, 'peaks'], [TEAMS[5].sponsor, '#d9a11e', '#22305c', '#f0e6d0', HEAVY, '900', 0.04, 'dots'], ['COSTA HALCYON', '#0b6b74', '#f1ece0', '#f2a93b', SERIF, 'italic 700', 0.08, 'wing'], ['TESSERINE', '#f3c318', '#141414', '#141414', HEAVY, 'italic 900', 0.03, 'ring'],
+  ['ORRERY 1871', '#12241d', '#d8c48a', '#d8c48a', SERIF, '400', 0.2, 'ring'], ['PELAVANE AIR', '#e9e6dc', '#0c3c78', '#e0482e', SANS, 'italic 700', 0.05, 'wing'], ['LUMORVANE', '#2a1147', '#f7f2ff', '#ff5fa2', SANS, '300', 0.26, 'sun'], ['QUILLON', '#e9e6dc', '#101010', '#c0301c', SERIF, '700', 0.18, 'bars'],
+  ['NIVENCAUL', '#7a8f9c', '#ffffff', '#12202a', SANS, '700', 0.04, 'dots'], ['ZEPHRA', '#d81e5b', '#ffffff', '#ffd23f', HEAVY, 'italic 900', 0.08, 'bars'], ['OKTRESK', '#141414', '#ffffff', '#ff5a1f', HEAVY, '900', 0.3, 'dots'], ['VERDELLA', '#e4eadb', '#285c2c', '#e2a12d', SERIF, 'italic 400', 0.1, 'leaf'],
+  ['HALCYON GP', '#c0301c', '#f1ece0', '#0b2f3a', HEAVY, 'italic 900', 0.06, 'wing'], ['MERIDIAN 9', '#083d77', '#ebebd3', '#f4d35e', SANS, '700', 0.12, 'ring'], ['TARN & HOLT', '#3b2a20', '#efe3cf', '#c98b4a', SERIF, '700', 0.08, 'bars'], ['AXTRIVEL', '#e9e6dc', '#e0482e', '#101820', HEAVY, '900', 0.16, 'bolt'],
 ];
 function glyph(g, k, x, y, r, c) {
   g.fillStyle = g.strokeStyle = c; g.lineWidth = r * 0.24; g.lineCap = 'round'; g.beginPath();
