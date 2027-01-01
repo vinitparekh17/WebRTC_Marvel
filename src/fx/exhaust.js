@@ -12,11 +12,12 @@ attribute vec4 a0, a1, a2; varying vec4 vUv; varying float vFl; // origin, lengt
 void main(){
   vec3 d = normalize(a1.xyz), V = normalize(cameraPosition - a0.xyz); float along = abs(dot(d, V)); vec3 s = normalize(cross(d, V) + vec3(1e-4)), n = normalize(cross(s, d));
   float len = a0.w, w = a1.w * mix(.35, 1., position.y);
-  vec3 wp = a0.xyz + d * position.y * len * (a2.y > .5 ? 1. : 1.) + s * position.x * w;
-  if (a2.y > .5) wp += (n * position.x) * w * along * .0 + V * .05; // flame
-  wp.y += a2.y < .5 ? position.y * position.y * .35 : 0.;
-  if (along > .8 && a2.y > .5) { vec3 U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]), R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]); vec3 q = a0.xyz + V * .1 + (R * position.x + U * (position.y * 2. - 1.)) * a1.w * 1.15; wp = mix(wp, q, smoothstep(.8, .9, along)); }
-  vUv = vec4(position.xy, a2.x, a2.z); vFl = a2.y > .5 ? 1. + smoothstep(.8, .9, along) : 0.;
+  vec3 wp = a0.xyz + d * position.y * len + s * position.x * w; vFl = step(.5, a2.y);
+  if (vFl > .5) { // flame: one narrow tongue along the projected exhaust axis. Seen end-on it gets shorter, never rounder.
+    vec3 U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]), pr = d - V * dot(d, V) + U * .02, ax = normalize(pr), sd = normalize(cross(ax, V)); float l = len * max(length(pr), .5);
+    wp = a0.xyz + V * .05 + ax * (position.y - .06) * l + sd * position.x * a1.w;
+  } else wp.y += position.y * position.y * .35;
+  vUv = vec4(position.xy, a2.x, a2.z);
   vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition; if (a2.x < .01) gl_Position = vec4(2., 2., 2., 1.);
   #include <logdepthbuf_vertex>
 }`, fragmentShader: FRAG_PARS + GLSL_COMMON + /* glsl */`
@@ -25,9 +26,13 @@ void main(){
   #include <logdepthbuf_fragment>
   vec2 p = vUv.xy; float k = vUv.z;
   if (vFl > .5) {
-    float y = vFl > 1.5 ? length(vec2(p.x, p.y * 2. - 1.)) : p.y, x = vFl > 1.5 ? 0. : abs(p.x);
-    p.x += (texture2D(uNoise, vec2(p.y * .3 + vUv.w * 3., uTime * 1.7)).g - .5) * .9 * p.y; float n = texture2D(uNoise, vec2(p.x * .12 + vUv.w, p.y * .16 - uTime * 2.3)).r, w = (1. - y) * (.55 + .8 * n) + .05; if (vFl > 1.5) { float an = texture2D(uNoise, normalize(p * vec2(1., 2.) - vec2(0., 1.) + 1e-4) * .17 + vUv.w).g; y = y * (1.5 - .9 * an) + .12; } float b = smoothstep(w, w * .15, x) * smoothstep(1., .25, y + (n - .5) * .7), core = smoothstep(.55, .0, y + x * 1.4 + (n - .5) * .4);
-    vec3 c = mix(vec3(6., 1.25, .12), vec3(9., 5.6, 2.3), core) * b + vec3(.25, .5, 2.6) * core * b * .8; gl_FragColor = vec4(c * k * k * (vFl > 1.5 ? .55 : 1.2), b * k * .2);
+    float y = p.y, t = uTime * 9. + vUv.w * 31.;
+    vec4 n1 = texture2D(uNoise, vec2(y * .11 + vUv.w, t * .13)), n2 = texture2D(uNoise, vec2(p.x * .05 + vUv.w * 3., y * .16 - t * .21)), n3 = texture2D(uNoise, vec2(p.x * .13 - vUv.w, y * .3 - t * .33));
+    float x = p.x + (n1.g - .5) * 1.7 * y, w = .5 * smoothstep(0., .12, y) * (1. - .75 * y) * (.55 + .9 * n2.r), body = smoothstep(w, w * .2, abs(x)); // whips sideways, width licks in and out
+    float tear = smoothstep(.1, .32, n3.b + (n2.g - .5) * .5 - y * .42), tip = smoothstep(1., .55, y + (n2.b - .5) * .6), edge = smoothstep(1., .9, abs(p.x)); // torn into shreds towards the tip
+    float b = body * tear * tip * edge, core = smoothstep(.5, .1, abs(x) / max(w, .02)) * (1. - y);
+    vec3 c = mix(vec3(.16, .42, 2.4), vec3(3.6, .95, .12), smoothstep(.12, .42, y + (n2.r - .5) * .3)) + vec3(1.5, 1.2, .9) * core * smoothstep(.05, .3, y);
+    gl_FragColor = vec4(c * b * k, b * k * .12);
   } else { // haze: moving bands of slightly bent background light
     float e = (1. - p.x * p.x); e *= e * smoothstep(0., .12, p.y) * smoothstep(1., .3, p.y); vec2 q = vec2(p.x * .13 + vUv.w, p.y * .2 - uTime * 1.5);
     float n = texture2D(uNoise, q).b - texture2D(uNoise, q * 1.7 + vec2(.3, -uTime * .7)).a; float a = clamp(abs(n) * 1.5, 0., 1.) * e * k * .2; if (a < .002) discard;

@@ -111,9 +111,9 @@ export function createFx(ctx) {
       // Overrun flames on lift-off and hard downshifts
       const th = car.throttle || 0; if (T - m.popAt > 1.5 && m.pop === 0 && ((m.throttle > 0.6 && th < 0.2 && car.rpm > 9000 && T > m.lift) || (car.gear < m.gear && car.gear > 0 && car.rpm > 9500 && R() < 0.4))) { m.lift = T + 0.4; if (R() < 0.6) { m.pop = 1 + ((R() * 2.4) | 0); m.nextPop = T + 0.02; } } // hybrids burn clean: a flash on lift-off or a hard downshift is the exception
       m.throttle += (th - m.throttle) * Math.min(1, dt * 5); if (th > m.throttle) m.throttle = th; m.gear = car.gear;
-      if (m.pop > 0 && T >= m.nextPop) { m.pop--; m.popAt = T; m.popK = 0.55 + 0.45 * R(); m.nextPop = T + 0.05 + 0.13 * R(); car.exhaustPop = (car.exhaustPop || 0) + 1; }
-      const e = car.visual?.exhaust || EXHAUST; toWorld(car, e[0], e[1], e[2]); const ex = W.x, ey = W.y, ez = W.z, age = (T - m.popAt) / 0.06;
-      if (age < 1) exhaust.add(ex, ey, ez, 0.22 + 0.4 * m.popK, -fx, 0.12, -fz, 0.075 + 0.035 * m.popK, m.popK * (1 - age * age), 1, m.popAt * 7 % 1);
+      if (m.pop > 0 && T >= m.nextPop) { m.pop--; m.popAt = T; m.popK = R() < 0.3 ? 0.55 + 0.45 * R() : 0; m.nextPop = T + 0.05 + 0.13 * R(); car.exhaustPop = (car.exhaustPop || 0) + 1; }
+      const e = car.visual?.exhaust || EXHAUST; toWorld(car, e[0], e[1], e[2]); const ex = W.x, ey = W.y, ez = W.z, age = (T - m.popAt) / 0.06; // most pops are only heard; about one in three shows a flame
+      if (age < 1) exhaust.add(ex, ey, ez, 0.26 + 0.3 * m.popK, -fx, 0.1, -fz, 0.07 + 0.03 * m.popK, m.popK * (1 - age * age), 1, m.popAt * 7 % 1);
       if (lod > 0.4) exhaust.add(ex, ey, ez, 1.6 + 1.2 * clamp(speed / 60, 0, 1), -fx, 0.1, -fz, 0.3, 0.35 + 0.65 * th, 0, ci * 0.173);
       // leaves lifted from the verge by the wake
       if (Math.abs(car.lateral) > track.half[hint] - 2.5 && speed > 25) for (let i = 0, n = take(ci * 24 + 17, 5 * lod * Q, dt); i < n; i++) { toWorld(car, rs() * 1.4, 0.1, -3); ground(W.x, W.z, hint); const w = R(); flakes.emit(T, W.x, W.y, W.z, vx * 0.35 + rs() * 2, 1.5 + 2.5 * R(), vz * 0.35 + rs() * 2, 3 + 3 * R(), g.y, g.x, g.z, 0.02 + 0.014 * R(), 0.2 + 0.1 * w, 0.17 - 0.06 * w, 0.035, 0.6, FLAKE.leaf, R() * 997, 3.2, 0.1); }
