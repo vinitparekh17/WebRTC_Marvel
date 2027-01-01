@@ -64,12 +64,12 @@ export class Builder {
    * o: { s: -1 mirrors x, thin (ignored as an AO occluder), face, inward, color, rough, metal, glow, bone, bone2, coat }
    */
   patch(name, R, C, f, o = {}) {
-    const c = this.channel(name), base = c.n, s = o.s || 1, P = new Float32Array(R * C * 3), N = new Float32Array(R * C * 3), v = { x: 0, y: 0, z: 0, u: 0, v: 0, w: 0, c: null };
+    const c = this.channel(name), base = c.n, s = o.s || 1, P = new Float32Array(R * C * 3), N = new Float32Array(R * C * 3), v = { x: 0, y: 0, z: 0, u: 0, v: 0, w: 0, c: null, b: 0, b2: 0 };
     tmpC.set(o.color || '#ffffff'); const cr = tmpC.r, cg = tmpC.g, cb = tmpC.b;
     for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) {
-      v.u = v.v = v.w = 0; v.c = null; f(i, j, v); const k = (i * C + j) * 3; P[k] = v.x * s; P[k + 1] = v.y; P[k + 2] = v.z;
+      v.u = v.v = v.w = 0; v.c = null; v.b = o.bone || 0; v.b2 = o.bone2 || 0; f(i, j, v); const k = (i * C + j) * 3; P[k] = v.x * s; P[k + 1] = v.y; P[k + 2] = v.z;
       c.uv.push(v.u, v.v); if (v.c) { tmpC.set(v.c); c.col.push(tmpC.r, tmpC.g, tmpC.b); } else c.col.push(cr, cg, cb);
-      c.pbr.push(o.rough ?? 0.5, o.metal ?? 0, o.glow ?? 0, o.coat ?? 0); c.si.push(o.bone || 0, o.bone2 || 0, 0, 0); c.sw.push(1 - v.w, v.w, 0, 0);
+      c.pbr.push(o.rough ?? 0.5, o.metal ?? 0, o.glow ?? 0, o.coat ?? 0); c.si.push(v.b, v.b2, 0, 0); c.sw.push(1 - v.w, v.w, 0, 0);
     }
     // winding is resolved automatically: closed surfaces by signed volume, open sheets by o.face / o.inward
     const T = [], tri = (a, b, d) => {
@@ -101,12 +101,12 @@ export class Builder {
       let k = clamp(i - cap, 0, n - 1), sc = 1, off = 0; const [w, h] = size(k / (n - 1), k);
       if (cap) { if (i < cap) { sc = i === 0 ? 0 : 0.72; off = -(i === 0 ? 1 : 0.7) * Math.min(w, h) * (o.capLen ?? 0.5); } else if (i >= cap + n) { const e = i - cap - n + 1; sc = e === cap ? 0 : 0.72; off = (e === cap ? 1 : 0.7) * Math.min(w, h) * (o.capLen ?? 0.5); } }
       const q = loop[j % L], [a, b, t] = F[k], x = q[0] * w * sc, y = q[1] * h * sc; v.x = P[k].x + a.x * x + b.x * y + t.x * off; v.y = P[k].y + a.y * x + b.y * y + t.y * off; v.z = P[k].z + a.z * x + b.z * y + t.z * off;
-      v.w = o.w ? o.w(k / (n - 1)) : 0; if (o.uv) o.uv(v, len[k], j / L, len[n - 1]);
+      v.w = o.w ? o.w(k / (n - 1)) : 0; if (o.joints) [v.b, v.b2, v.w] = o.joints(k / (n - 1), k); if (o.uv) o.uv(v, len[k], j / L, len[n - 1]);
     }, o);
   }
   /** Rounded box via superellipsoid; m optional Matrix4. */
   blob(name, c, r, e, o = {}, m, seg = 10) {
-    const p = (x, k) => Math.sign(x) * Math.pow(Math.abs(x), k), V = new THREE.Vector3(), R = Math.max(4, seg >> 1) * 2 + 1, C = seg * 2 + 1;
+    const p = (x, k) => Math.sign(x) * Math.pow(Math.abs(x), k), V = new THREE.Vector3(), R = Math.max(seg < 5 ? 2 : 3, seg >> 1) * 2 + 1, C = seg * 2 + 1;
     this.patch(name, R, C, (i, j, v) => { const a = (i / (R - 1) - 0.5) * Math.PI, b = (j / (C - 1)) * TAU, ca = p(Math.cos(a), e), sa = p(Math.sin(a), e); V.set(ca * p(Math.cos(b), e) * r[0], sa * r[1], ca * p(Math.sin(b), e) * r[2]); if (m) V.applyMatrix4(m); v.x = V.x + c[0]; v.y = V.y + c[1]; v.z = V.z + c[2]; if (o.uv) o.uv(v, j / (C - 1), i / (R - 1)); }, o);
   }
   /** Surface of revolution about the X axis at centre c; prof: [[x, r],...] travelling so that the left side is outside. */

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { aerofoil, curve, clamp, lerp, smooth, strut, circle, mirrorX, bspline } from './builder.js';
 import { REG, uvIn, swatch } from './atlas.js';
 const DEG = Math.PI / 180;
-export const DRS_PIVOT = [0, 0.948, -2.49];
+export const DRS_PIVOT = [0, 0.960, -2.502];
 
 /** Loft an aerofoil. st(t) -> {x, y, z (leading edge), c chord, a pitch, r roll of the section normal in XY} over t in [-1, 1]. */
 function wing(b, ch, st, N, sec, reg, rows, o = {}) {
@@ -44,11 +44,11 @@ export function buildAero(b, q) {
   const R = 0.105, xf = 0.408, yM = 0.832, zM = -2.115, flat = xf, arc = (R * Math.PI) / 2, down = 0.05, tot = flat + arc + down, secM = aerofoil(I(18, 8) & ~1, 0.10, 0.10);
   wing(b, 'paint', (t) => { const s = Math.sign(t), d = Math.abs(t) * tot; let x, y, r = 0; if (d < flat) { x = d; y = yM - 0.02 * Math.cos(Math.min(1, d / flat) * Math.PI / 2) ** 2; } else if (d < flat + arc) { r = (d - flat) / R; x = xf + Math.sin(r) * R; y = yM - R + Math.cos(r) * R; } else { r = Math.PI / 2; x = xf + R; y = yM - R - (d - flat - arc); } const k = smooth(flat * 0.8, flat + arc, d); return { x: x * s, y, z: zM + 0.02 * k, c: lerp(0.275, 0.40, k), a: lerp(9, 0, k) * DEG, r: r * s }; }, I(40, 14) & ~1, secM, REG.rw, [0.005, 0.3, 0.31, 0.2], P);
   // flap, on the DRS bone
-  wing(b, 'paint', (t) => { const e = smooth(0.86, 1, Math.abs(t)); return { x: t * 0.492, y: 0.874 - 0.012 * e, z: -2.372, c: 0.158, a: (31 - 4 * e) * DEG }; }, I(10, 4) & ~1, aerofoil(I(16, 6) & ~1, 0.10, 0.11), REG.rw, [0.515, 0.17, 0.69, 0.155], { ...P, bone: 13 });
+  wing(b, 'paint', (t) => { const e = smooth(0.86, 1, Math.abs(t)); return { x: t * 0.492, y: 0.872 - 0.012 * e, z: -2.370, c: 0.164, a: (35 - 4 * e) * DEG }; }, I(10, 4) & ~1, aerofoil(I(16, 6) & ~1, 0.095, 0.065), REG.rw, [0.515, 0.17, 0.69, 0.155], { ...P, bone: 13 });
   // gurney
-  b.patch('carbon', 2, 2, (i, j, o) => { o.x = (i - 0.5) * 0.97; o.y = 0.952 + j * 0.013; o.z = -2.508 - j * 0.003; }, { face: [0, 0, -1], bone: 13 }); b.patch('carbon', 2, 2, (i, j, o) => { o.x = (i - 0.5) * 0.97; o.y = 0.952 + j * 0.013; o.z = -2.5055 - j * 0.003; }, { face: [0, 0, 1], bone: 13 });
-  mirrorX((s) => { const n = I(10, 5), m = I(13, 6), zf = (k) => lerp(-2.26, -2.095, Math.pow(smooth(0, 0.7, k), 0.8)), zr = (k) => -2.42 - 0.125 * Math.pow(smooth(0, 0.7, k), 0.8) + 0.012 * smooth(0.93, 1, k), topZ = (z) => lerp(0.745, 0.966, smooth(-2.13, -2.43, z)) - 0.03 * smooth(-2.50, -2.55, z);
-    for (const f of [1, -1]) b.patch('paint', n + 1, m + 1, (i, j, o) => { const k = j / m, z = lerp(zf(k), zr(k), i / n), y = lerp(0.20 + 0.06 * (i / n), topZ(z), k); o.x = xf + R + f * 0.0038 * (i && i < n ? 1 : 0.2) + 0.012 * smooth(0.5, 0.1, k) - 0.012 * smooth(0.80, 0.968, y); o.y = y; o.z = z; const u = (-2.07 - z) * 0.8; const L = s * f > 0; uvIn(o, L ? REG.repL : REG.repR, L ? u : 0.4 - u, 0.98 - y); }, { ...P, s, face: [f, 0, 0] });
+  b.patch('carbon', 2, 2, (i, j, o) => { o.x = (i - 0.5) * 0.97; o.y = 0.964 + j * 0.013; o.z = -2.5075 - j * 0.003; }, { face: [0, 0, -1], bone: 13 }); b.patch('carbon', 2, 2, (i, j, o) => { o.x = (i - 0.5) * 0.97; o.y = 0.964 + j * 0.013; o.z = -2.505 - j * 0.003; }, { face: [0, 0, 1], bone: 13 });
+  mirrorX((s) => { const n = I(10, 5), m = I(13, 6), zf = (k) => lerp(-2.26, -2.095, Math.pow(smooth(0, 0.7, k), 0.8)), zr = (k) => -2.42 - 0.125 * Math.pow(smooth(0, 0.7, k), 0.8) + 0.012 * smooth(0.93, 1, k), topZ = (z) => lerp(0.745, 0.982, smooth(-2.13, -2.43, z)) - 0.03 * smooth(-2.50, -2.55, z);
+    for (const f of [1, -1]) b.patch('paint', n + 1, m + 1, (i, j, o) => { const k = j / m, z = lerp(zf(k), zr(k), i / n), y = lerp(0.20 + 0.06 * (i / n), topZ(z), k); o.x = xf + R + f * 0.0038 * (i && i < n ? 1 : 0.2) + 0.012 * smooth(0.5, 0.1, k) - 0.012 * smooth(0.80, 0.984, y); o.y = y; o.z = z; const u = (-2.07 - z) * 0.8; const L = s * f > 0; uvIn(o, L ? REG.repL : REG.repR, L ? u : 0.4 - u, 0.98 - y); }, { ...P, s, face: [f, 0, 0] });
     if (!mid) return;
     // tip fence louvres and rear LED strip
     b.patch('misc', 2, 2, (i, j, o) => { o.x = 0.506 + j * 0.008; o.y = 0.52 + i * 0.22; o.z = -2.5485 + 0.004 * (1 - i); }, { s, face: [0, 0, -1], color: '#ff1a0c', rough: 0.3, glow: 1 });

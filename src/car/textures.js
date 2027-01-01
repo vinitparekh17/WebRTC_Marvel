@@ -52,9 +52,13 @@ export function panelTexture(size) {
 /** Tyre sheet: u around, v inner bead 0 .. tread .. outer bead 1. r = rubber tone, g = compound ink mask, b = white ink mask. */
 export function tyreTextures(size) {
   const W = size * 2, H = size / 2, c = canvas(W, H), x = c.getContext('2d'), sx = W / 1.9, sy = H * 0.3 / 0.125; x.fillStyle = 'rgb(120,0,0)'; x.fillRect(0, 0, W, H);
-  // tread: fine circumferential scrub, graining, rolled-up marbles at the shoulders
+  // tread: circumferential wear rings, fine scrub, torn graining and rolled-up marbles at the shoulders
+  for (let j = 0, a = 0.5, b = 0.5; j < H; j++) { const v = j / H; if (v < 0.3 || v > 0.7) continue; a += (hash(j + 0.3) - a) * 0.45; b += (hash(j + 77.3) - b) * 0.06; const q = Math.round(120 + (a - 0.5) * 74 + (b - 0.5) * 190); x.fillStyle = `rgb(${Math.max(30, Math.min(215, q))},0,0)`; x.fillRect(0, j, W, 1.2); }
   for (let i = 0; i < 2600; i++) { const v = 0.3 + hash(i) * 0.4, a = hash(i + 9) * 0.07; x.fillStyle = `rgba(${hash(i + 3) > 0.45 ? 210 : 40},0,0,${a})`; x.fillRect(hash(i + 5) * W - 100, v * H, 80 + hash(i + 7) * W * 0.3, 0.6 + hash(i + 2) * 2); }
   for (let i = 0; i < 5200; i++) { const e = Math.pow(hash(i + 0.5), 2.2) * 0.15, v = i & 1 ? 0.31 + e : 0.69 - e; x.fillStyle = `rgba(${hash(i + 4) > 0.5 ? 225 : 20},0,0,${0.10 + 0.18 * hash(i + 6)})`; x.fillRect(hash(i + 1.7) * W, v * H, 3 + hash(i) * 16, 1 + hash(i + 8) * 2.5); }
+  for (let i = 0; i < 5200; i++) { const sd = i & 1 ? 1 : -1, e = 0.2 - Math.pow(hash(i + 0.21), 1.5) * 0.10, v = 0.5 + sd * e, l = 5 + hash(i + 0.9) * 15, k = W / 4096; x.save(); x.translate(hash(i + 0.13) * W, v * H); x.rotate(sd * (0.9 + 0.5 * hash(i + 0.7))); x.fillStyle = `rgba(0,0,0,${0.25 + 0.3 * hash(i)})`; x.fillRect(0, 0, l * k, 2.2 * k); x.fillStyle = `rgba(235,0,0,${0.16 + 0.24 * hash(i + 2)})`; x.fillRect(0, -2 * k, l * k, 1.6 * k); x.restore(); }
+  for (let i = 0; i < 620; i++) { const sd = i & 1 ? 1 : -1, v = 0.5 + sd * (0.198 - Math.pow(hash(i + 0.4), 2) * 0.16), px = hash(i + 0.6) * W, k = W / 4096, r = (1.0 + 2.1 * hash(i + 0.8) ** 2) * k; x.fillStyle = 'rgba(0,0,0,.75)'; x.beginPath(); x.ellipse(px + 2 * k, v * H + 1.5 * k, r * 1.9, r, hash(i) * 3, 0, 7); x.fill(); x.fillStyle = `rgb(${150 + 80 * hash(i + 3)},0,0)`; x.beginPath(); x.ellipse(px, v * H, r * 1.7, r * 0.8, hash(i) * 3, 0, 7); x.fill(); }
+  for (let i = 0; i < 46; i++) { const px = hash(i + 0.33) * W, v = 0.36 + 0.28 * hash(i + 0.44), w = (60 + 300 * hash(i + 0.55)) * W / 4096, h = (0.01 + 0.03 * hash(i + 0.66)) * H, g = x.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, i % 3 ? 'rgba(20,0,0,.34)' : 'rgba(230,0,0,.26)'); g.addColorStop(1, 'rgba(120,0,0,0)'); x.save(); x.translate(px, v * H); x.scale(w, h); x.fillStyle = g; x.fillRect(-1, -1, 2, 2); x.restore(); } // scuffs
   // sidewall: moulded ribs, slight bloom
   for (const [a, b] of [[0, 0.3], [0.7, 1]]) { for (let i = 0; i < 500; i++) { x.fillStyle = `rgba(${hash(i) > 0.5 ? 190 : 60},0,0,0.05)`; x.fillRect(hash(i + 2) * W - 60, (a + hash(i + 3) * (b - a)) * H, W * 0.15, 1 + 3 * hash(i + 5)); } for (const f of [0.03, 0.045, 0.27, 0.285]) { x.fillStyle = 'rgba(210,0,0,.35)'; x.fillRect(0, (a === 0 ? f : 1 - f) * H, W, 1.5); } }
   const ink = (white) => (white ? 'rgb(120,0,255)' : 'rgb(120,255,0)');
@@ -62,11 +66,11 @@ export function tyreTextures(size) {
     const h = 0.3 * H, T = (s, u, y, size, white, wide = 1, style = 'italic 900') => { x.save(); x.translate(u * W, y * h); x.scale(sx / sy * wide, 1); x.font = `${style} ${size * h}px "Arial Black", "Helvetica Neue", Arial, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = ink(white); x.fillText(s, 0, 0); x.restore(); };
     for (let k = 0; k < 2; k++) { const o = k * 0.5; T('TORVA', 0.125 + o, 0.47, 0.40, true, 1.15); T('APEX  SLICK', 0.375 + o, 0.43, 0.25, false, 1.0); T('305/720-18   RADIAL TUBELESS   MADE FOR HALCYON GP', 0.375 + o, 0.70, 0.075, true, 1.0, '600');
       x.fillStyle = ink(false); const arcs = [[0.232, 0.272], [0.478, 0.518]]; for (const [a, b] of arcs) { x.fillRect((a + o) * W, 0.36 * h, (b - a) * W, 0.055 * h); x.fillRect((a + o) * W, 0.47 * h, (b - a) * W, 0.055 * h); } }
-    x.fillStyle = ink(false); x.fillRect(0, 0.17 * h, W, 0.035 * h); x.restore(); };
+    x.fillStyle = ink(false); x.fillRect(0, 0.17 * h, W, 0.028 * h); x.restore(); };
   wall(false); wall(true);
-  // rotational blur: each circumferential row averages to a clean ring, with a trace of wobble so it still reads as rubber
+  // rotational blur: every row averages to a ring. The masks are linear coverage; lettering is held down because a smear that faint is mostly lost in the shutter
   const bl = canvas(256, H), y = bl.getContext('2d', { willReadFrequently: true }); y.drawImage(c, 0, 0, 256, H); const im = y.getImageData(0, 0, 256, H), D = im.data;
-  for (let j = 0; j < H; j++) for (let ch = 0; ch < 3; ch++) { let m = 0; for (let i = 0; i < 256; i++) m += D[(j * 256 + i) * 4 + ch]; m /= 256; for (let i = 0; i < 256; i++) D[(j * 256 + i) * 4 + ch] = m; }
+  for (let j = 0; j < H; j++) for (let ch = 0; ch < 3; ch++) { let m = 0; for (let i = 0; i < 256; i++) m += D[(j * 256 + i) * 4 + ch]; m /= 256; if (ch) m = m > 215 ? 120 : Math.pow(m / 255, 1.25) * 52; for (let i = 0; i < 256; i++) D[(j * 256 + i) * 4 + ch] = m; }
   const S = bl; y.putImageData(im, 0, 0);
   return [canvasTex(c, false, 16), canvasTex(S, false, 8)];
 }

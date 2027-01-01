@@ -1,6 +1,9 @@
 // Small derived values shared by the HUD, the phone dash and rumble.
 export const REV_IDLE = 4000, REV_MAX = 13000;
 export const revFraction = (car) => Math.max(0, Math.min(1, ((car.rpm || 0) - (car.rpmIdle || REV_IDLE)) / ((car.rpmMax || car.maxRpm || REV_MAX) - (car.rpmIdle || REV_IDLE))));
+/** 0 none, 1 light, 2 medium, 3 heavy. */
+export const damageOf = (car) => car.damageState ?? (car.damage > 0.66 ? 3 : car.damage > 0.33 ? 2 : car.damage > 0.08 ? 1 : 0);
+export const stuck = (car) => (car.stuck ?? car.stuckT > 1) && !car.finished;
 const memo = new WeakMap();
 /** {level 0..1, hits: running impact count}. Safe to call several times per frame. */
 export function rumbleOf(car) {

@@ -1,8 +1,14 @@
 // Phone side of the link: signalling socket, data channel (unordered, no retransmits), relay fallback, automatic resume.
 import { TELEMETRY_SIZE, decodeTelemetry } from '../net/protocol.js';
 
+/** Formats most phones decode in hardware come first, so the picture costs little delay and battery. */
+function preferFast(t) {
+  const all = RTCRtpReceiver.getCapabilities?.('video')?.codecs; if (!all || !t.setCodecPreferences) return;
+  const rank = (c) => (/H264/i.test(c.mimeType) ? (/packetization-mode=1/.test(c.sdpFmtpLine || '') ? 0 : 1) : /VP8/i.test(c.mimeType) ? 2 : /rtx/i.test(c.mimeType) ? 3 : 9);
+  const keep = all.filter((c) => rank(c) < 9).sort((a, b) => rank(a) - rank(b)); if (keep.some((c) => rank(c) < 3)) try { t.setCodecPreferences(keep); } catch { /* keep the browser's order */ }
+}
 const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } } };
-export function createLink({ forceRelay = false, onState, onTelemetry, onInfo }) {
+export function createLink({ forceRelay = false, onState, onTelemetry, onInfo, onTrack }) {
   const L = { state: 'idle', seat: -1, via: 'none', rtt: 0, hostOn: false, join, leave, sendInput, sendInfo: (d) => json({ t: 'msg', d }), code: '' };
   let ws = null, pc = null, dc = null, ice = [], retry = 0, timer = 0, lastDc = 0, lastAny = 0, lastSeq = -1, tries = 0, offeredAt = 0, stopped = false;
   const T = {};
@@ -30,6 +36,8 @@ export function createLink({ forceRelay = false, onState, onTelemetry, onInfo })
     try {
       const p = (pc = new RTCPeerConnection({ iceServers: [] })), c = p.createDataChannel('pad', { ordered: false, maxRetransmits: 0 }); c.binaryType = 'arraybuffer';
       c.onopen = () => { if (pc === p) { dc = c; lastDc = performance.now(); } }; c.onmessage = (e) => { if (e.data instanceof ArrayBuffer) telemetry(e.data, 'rtc'); }; c.onclose = () => { if (dc === c) dc = null; };
+      const line = p.addTransceiver('video', { direction: 'recvonly' }); preferFast(line); try { line.receiver.playoutDelayHint = 0; line.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
+      p.ontrack = (e) => { if (pc === p) onTrack?.(e.track); };
       p.onicecandidate = (e) => { if (e.candidate) json({ t: 'sig', d: { ice: e.candidate.toJSON() } }); };
       p.onconnectionstatechange = () => { if (pc === p && p.connectionState === 'failed') closePeer(); };
       const o = await p.createOffer(); await p.setLocalDescription(o); if (pc === p) json({ t: 'sig', d: { sdp: { type: o.type, sdp: o.sdp } } });
@@ -50,6 +58,7 @@ export function createLink({ forceRelay = false, onState, onTelemetry, onInfo })
     if (ws?.readyState === 1 && ws.bufferedAmount < 2048) ws.send(buf);
   }
   L.saved = store.get('hgp.pad'); L.quiet = () => performance.now() - lastAny;
+  L.stats = () => pc?.getStats(); L.renew = () => { if (!forceRelay && L.hostOn) offer(); };
   L.__drop = () => ws?.close(); // used by tools/e2e.mjs to simulate a network drop
   return L;
 }

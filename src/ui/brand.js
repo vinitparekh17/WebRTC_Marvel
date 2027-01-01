@@ -12,5 +12,6 @@ export const ICON = {
   phone: svg('<rect x="2.5" y="6.5" width="19" height="11" rx="1.6"/><path d="M5.4 10.4v3.2M18.6 12h.01"/>'),
   pad: svg('<path d="M7.5 7h9c3 0 4.6 3 4.9 8.200.2 3.4-3 4-4.600 1.300L15.700 15H8.300l-1.100 1.500C5.600 19.200 2.400 18.600 2.600 15.200 2.900 10 4.500 7 7.500 7z"/><path d="M8.500 9.500v3M7 11h3M15.800 11h.01"/>'),
   keys: svg('<rect x="2.500" y="6" width="19" height="12" rx="1.200"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7.500 14.300h9"/>'),
-  full: svg('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>'), close: svg('<path d="m6 6 12 12M18 6 6 18"/>'),
+  full: svg('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>'), reset: svg('<path d="M5.500 8.500A8 8 0 1 1 4 13"/><path d="M5 3.500v5.500h5.500"/>'), live: svg('<path d="M3 7.500h18V19H3z"/><path d="m8 3.500 4 4 4-4"/><path d="m10.500 10.800 4 2.450-4 2.450z" fill="currentColor"/>'),
+  close: svg('<path d="m6 6 12 12M18 6 6 18"/>'),
 };

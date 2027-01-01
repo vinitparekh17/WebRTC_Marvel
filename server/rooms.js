@@ -27,7 +27,7 @@ export function cleanSignal(d) {
 export function cleanMessage(d) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
   const out = {}; let n = 0;
-  for (const [k, v] of Object.entries(d)) { if (++n > 16 || !/^[a-zA-Z]{1,16}$/.test(k)) return null; if (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'boolean' || str(v, 64)) out[k] = v; else return null; }
+  for (const [k, v] of Object.entries(d)) { if (++n > 16 || !/^[a-zA-Z]{1,16}$/.test(k)) return null; if (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'boolean' || str(v, 120)) out[k] = v; else return null; }
   return out;
 }
 const qrOf = (text) => { const m = QRCode.create(text, { errorCorrectionLevel: 'M' }).modules, bits = Buffer.alloc(Math.ceil(m.data.length / 8)); m.data.forEach((v, i) => { if (v) bits[i >> 3] |= 128 >> (i & 7); }); return { size: m.size, bits: bits.toString('base64') }; };

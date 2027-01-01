@@ -1,28 +1,31 @@
 // Race HUD, one instance per view. DOM text changes only when its value changes; the dash and map are small canvases.
-import { h, lapTime, delta, visible } from './dom.js'; import { trackShape } from './trackmap.js'; import { revFraction } from '../net/carinfo.js';
+import { h, lapTime, delta, visible } from './dom.js'; import { trackShape } from './trackmap.js'; import { revFraction, damageOf } from '../net/carinfo.js';
 
 const C = { ink: '#0a1319', paper: '#f5efe4', dim: 'rgba(245,239,228,.66)', faint: 'rgba(245,239,228,.2)', teal: '#35c6d6', orange: '#ff7a3d', amber: '#ffc04a', red: '#f0442f', plate: 'rgba(10,19,25,.66)' };
 const F = (w, px) => `${w} ${px}px "Archivo Variable", Archivo, sans-serif`;
 const SEAT = [C.orange, C.teal], DW = 346, DH = 148, MW = 236, MH = 128;
 
+const DAMAGE = ['', 'Light damage', 'Car damaged: less grip and speed', 'Heavy damage: the car is badly slowed'], DMG = ['', 'Light', 'Medium', 'Heavy'];
 const pt = {};
 export function createHud({ root, track, view, game, prefs, split }) {
-  const car = view.car, cars = game.cars, race = game.race, accent = SEAT[view.index], me = car.timing || {};
+  const car = view.car, cars = game.cars, race = game.race, accent = SEAT[view.player] || SEAT[0], me = car.timing || {};
   const el = h('div.hud' + (split ? '.split' : ''), { style: { '--accent': accent } });
   const memo = new Map(), put = (n, v) => { if (memo.get(n) !== v) { memo.set(n, v); n.textContent = v; } }, cls = (n, c, on) => { const k = c; let m = memo.get(n + k + n._id); on = !!on; if (m !== on) { memo.set(n + k + n._id, on); n.classList.toggle(c, on); } };
   let ids = 0; const T = (tag, ...a) => { const n = h(tag, ...a); n._id = ++ids; return n; };
 
   /* position, laps, tower */
-  const pos = T('b'), tot = T('span', null, '/' + cars.length), lap = T('b'), laps = T('span', null, '/' + race.laps), who = split ? T('div.who', null, h('i'), `P${view.index + 1}`, h('span', null, car.driver.name)) : null;
+  const pos = T('b'), tot = T('span', null, '/' + cars.length), lap = T('b'), laps = T('span', null, '/' + race.laps), who = T('div.who', null, h('i'), `P${view.player + 1}`, h('span', null, car.driver.name));
   const rows = cars.map((c) => { const p = T('span.p'), g = T('span.g'), r = T('div.trow', { style: { '--team': visible(c.team) } }, p, h('i'), h('span.n', null, c.driver.short), g); r._p = p; r._g = g; r._c = c; if (c.isPlayer) { r.classList.add('human'); r.style.setProperty('--me', SEAT[c.playerIndex]); } if (c === car) r.classList.add('me'); return r; });
   const tower = T('div.tower', null, rows), tl = h('div.tl', null, h('div.poslap', null, h('div.pos', null, pos, tot), h('div.lap', null, h('em', null, 'Lap'), lap, laps)), tower);
-  const visibleRows = split ? 5 : cars.length;
+  let visibleRows = split ? 5 : cars.length;
   /* lap times */
   const cur = T('b.cur'), dl = T('span.delta'), sec = [0, 1, 2].map(() => T('i')), lastT = T('b'), bestT = T('b'), penT = T('b'), penRow = h('div.pen', { hidden: true }, h('dt', null, 'Penalty'), h('dd', null, penT)), tr = h('div.tr', null, who, h('div.now', null, dl, cur), h('div.secs', null, sec), h('dl', null, h('div', null, h('dt', null, 'Last'), h('dd', null, lastT)), h('div', null, h('dt', null, 'Best'), h('dd', null, bestT)), penRow));
   /* centre */
   const lamps = [0, 1, 2, 3, 4].map(() => T('i')), gantry = T('div.gantry', null, lamps), notice = T('div.notice'), flag = T('div.flag'), wrong = T('div.wrong', null, 'Wrong way'), big = T('div.big'), badge = T('div.badge', null, h('b', null, 'Auto drive'), T('span'));
   const mapC = h('canvas.map'), dashC = h('canvas.dash'); const m2 = mapC.getContext('2d'), d2 = dashC.getContext('2d'); let base = null, shape = null, scale = 0;
-  el.append(tl, tr, mapC, dashC, h('div.tc', null, gantry, flag, notice), wrong, big, badge); root.append(el);
+  /* driving tips and the hold-to-reset ring */
+  const foot = T('div.skip'), card = T('div.coach'), tip = T('div.tip'), ring = T('div.hold', { svg: '<svg viewBox="0 0 40 40"><circle class="b" cx="20" cy="20" r="16"/><circle class="f" pathLength="1" cx="20" cy="20" r="16"/></svg>' }, T('span', null, 'Reset')); let cardKind = null, dmg = 0;
+  el.append(tl, tr, mapC, dashC, h('div.tc', null, gantry, flag, notice), wrong, big, foot, badge, card, tip, ring); root.append(el);
 
   let autoT = 0, autoWas = false, prevLap = 1, prevBest = 0, lapDelta = NaN, u = 1, slow = 9, noticeT = 0, queue = [], lastLapSeen = me.lastLap || 0, holdT = 0, goT = 0, wasGrid = race.phase === 'grid', bigT = 0;
   function layout(W, H) {
@@ -60,7 +63,7 @@ export function createHud({ root, track, view, game, prefs, split }) {
     // pedals
     const ph = 62, py = 32; g.fillStyle = C.faint; g.fillRect(247, py, 5, ph); g.fillRect(256, py, 5, ph); g.fillStyle = C.red; g.fillRect(247, py + ph * (1 - car.brake), 5, ph * car.brake); g.fillStyle = C.teal; g.fillRect(256, py + ph * (1 - car.throttle), 5, ph * car.throttle);
     // tyres
-    const w = car.wheels, wt = (i) => w[i].temp ?? car.tyreTemp ?? 90, ww = (i) => w[i].wear ?? car.tyreWear ?? 0; tyre(286, 35, 0, wt(0), ww(0)); tyre(318, 35, 0, wt(1), ww(1)); tyre(286, 70, 0, wt(2), ww(2)); tyre(318, 70, 0, wt(3), ww(3)); g.fillStyle = car.damage > 0.25 ? C.amber : C.faint; g.beginPath(); g.moveTo(307, 34); g.lineTo(312, 62); g.lineTo(312, 90); g.lineTo(302, 90); g.lineTo(302, 62); g.closePath(); g.fill();
+    const w = car.wheels, wt = (i) => w[i].temp ?? car.tyreTemp ?? 90, ww = (i) => w[i].wear ?? car.tyreWear ?? 0; tyre(286, 35, 0, wt(0), ww(0)); tyre(318, 35, 0, wt(1), ww(1)); tyre(286, 70, 0, wt(2), ww(2)); tyre(318, 70, 0, wt(3), ww(3)); const D = damageOf(car); g.fillStyle = D > 2 ? C.red : D ? C.amber : C.faint; g.beginPath(); g.moveTo(307, 34); g.lineTo(312, 62); g.lineTo(312, 90); g.lineTo(302, 90); g.lineTo(302, 62); g.closePath(); g.fill(); if (D) { g.fillStyle = D > 2 ? C.red : C.amber; g.fillRect(278, 30, 58, 64); g.fillStyle = D > 2 ? C.paper : C.ink; g.textAlign = 'center'; g.font = F(560, 13); g.fillText('Damage', 307, 56); g.font = F(740, 14.5); g.fillText(DMG[D], 307, 76); g.textAlign = 'left'; }
     // energy and DRS
     const bx = 14, by = 120, bw = 222; g.fillStyle = C.dim; g.font = F(600, 14.5); g.fillText(car.boost ? 'Boost' : 'Energy', bx, by - 7); g.textAlign = 'right'; g.fillText(Math.round((car.ers || 0) * 100) + '%', bx + bw, by - 7); g.fillStyle = C.faint; g.fillRect(bx, by, bw, 9); g.fillStyle = car.boost ? C.orange : C.teal; g.fillRect(bx, by, bw * (car.ers || 0), 9);
     const dx = 252, dy = 105, dw = 80, dh = 27; g.textAlign = 'center'; g.font = F(720, 16); if (car.drs) { g.fillStyle = C.teal; g.fillRect(dx, dy, dw, dh); g.fillStyle = C.ink; } else if (car.drsAvailable) { g.strokeStyle = C.teal; g.lineWidth = 2; g.strokeRect(dx + 1, dy + 1, dw - 2, dh - 2); g.fillStyle = C.paper; } else { g.fillStyle = 'rgba(245,239,228,.12)'; g.fillRect(dx, dy, dw, dh); g.fillStyle = 'rgba(245,239,228,.42)'; } g.fillText('DRS', dx + dw / 2, dy + 19.5);
@@ -72,11 +75,18 @@ export function createHud({ root, track, view, game, prefs, split }) {
     const t = car.timing || {}; put(lap, Math.max(1, Math.min(race.laps, t.lap || 1))); put(lastT, lapTime(t.lastLap)); put(bestT, lapTime(t.bestLap)); if (penRow.hidden === !!t.penalties) penRow.hidden = !t.penalties; put(penT, `+${t.penalties || 0} s`); cls(lastT, 'none', !t.lastLap); cls(bestT, 'none', !t.bestLap); cls(bestT, 'fast', t.bestLap > 0 && race.fastestLap?.car === car);
     const S = t.sectors, B = t.bestSectors, prev = t.lastSectors, s = (t.sector || 1) - 1;
     sec.forEach((n, i) => { const done = i < s && S[i] > 0, v = done ? S[i] : holdT > 0 ? prev[i] : 0, ref = B[i]; const col = v > 0 ? (!(ref > 0) || v <= ref + 1e-4 ? C.teal : C.amber) : i === s && race.phase === 'racing' ? 'rgba(245,239,228,.62)' : ''; if (n._c !== col) { n._c = col; n.style.background = col; } });
-    const a = car.assists.autoDrive && !car.finished; if (a && !autoWas) autoT = 6; autoWas = a; if (autoT > 0) autoT -= 0.18; cls(badge, 'show', a); cls(badge, 'brief', autoT <= 0); if (a) put(badge.lastChild, game.ui.takeOver?.(view.index) || ''); cls(wrong, 'show', (car.wrongWay || t.wrongWay) && !car.finished);
+    const a = car.assists.autoDrive && !car.finished; if (a && !autoWas) autoT = 6; autoWas = a; if (autoT > 0) autoT -= 0.18; cls(badge, 'show', a); cls(badge, 'brief', autoT <= 0); if (a) put(badge.lastChild, game.ui.takeOver?.(view.player) || ''); cls(wrong, 'show', (car.wrongWay || t.wrongWay) && !car.finished);
     const fl = race.yellow && race.yellowNear?.(car) ? 'yellow' : ''; if (flag._f !== fl) { flag._f = fl; flag.className = 'flag' + (fl ? ' show ' + fl : ''); if (fl) flag.textContent = 'Yellow flag'; }
   }
   return {
-    el, layout, say, view, big(text, sub, t = 3) { big.replaceChildren(h('b', null, text), sub ? h('span', null, sub) : ''); big.classList.add('show'); bigT = t; },
+    el, layout, say, view, foot(text) { put(foot, text); cls(foot, 'show', !!text); }, setSplit(s) { split = s; visibleRows = s ? 5 : cars.length; el.classList.toggle('split', s); rows.forEach((r) => { r._k = NaN; }); slow = 9; },
+    /** c: this player's coach. */
+    coach(c) {
+      const g = c.grid; if (g !== cardKind) { cardKind = g; if (g) card.replaceChildren(h('b', null, g.name), ...g.grid.map(([k, w]) => h('div', null, h('kbd', null, k), h('span', null, w))), h('small', null, 'H hides driving tips')); } cls(card, 'show', !!g);
+      const t = c.alert || c.tip; if (t) put(tip, t); const k = game.input.players[view.player]?.hold || 0; cls(tip, 'show', !!t && k < 0.05); cls(tip, 'urgent', !!c.alert); cls(ring, 'show', k > 0.05); if (k > 0) ring.style.setProperty('--k', k.toFixed(3));
+      const d = damageOf(car); if (d !== dmg) { if (d > dmg) say(DAMAGE[d], d > 2 ? 'red' : 'amber', 3); dmg = d; }
+    },
+    big(text, sub, t = 3) { big.replaceChildren(h('b', null, text), sub ? h('span', null, sub) : ''); big.classList.add('show'); bigT = t; },
     update(dt) {
       if ((slow += dt) > 0.18) { slow = 0; update5Hz(); }
       const t = car.timing || {}, grid = race.phase === 'grid'; if (t.lastLap && t.lastLap !== lastLapSeen) { lastLapSeen = t.lastLap; holdT = 5; } holdT = Math.max(0, holdT - dt);

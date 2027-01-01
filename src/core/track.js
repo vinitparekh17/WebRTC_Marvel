@@ -35,7 +35,7 @@ export function createTrack() {
   const t = { N, x: F(), y: F(), z: F(), tx: F(), ty: F(), tz: F(), rx: F(), rz: F(), s: F(), half: F(), curv: F(), bank: F(), kerbL: F(), kerbR: F(), wallL: F(), wallR: F(), gravelL: F(), gravelR: F() };
   let L = 0;
   for (let i = 0; i < N; i++) { const p = P[i], b = P[(i + 1) % N]; t.x[i] = p[0]; t.z[i] = p[1]; t.y[i] = p[2]; t.half[i] = p[3] / 2; t.s[i] = L; L += Math.hypot(b[0] - p[0], b[1] - p[1]); }
-  t.length = L;
+  t.length = L; for (let i = 0; i < N; i++) t.s[i] = (i / N) * L; // s is uniform in sample index, so at(), point() and project() agree exactly
   for (let i = 0; i < N; i++) {
     const a = (i + N - 1) % N, b = (i + 1) % N, dx = t.x[b] - t.x[a], dy = t.y[b] - t.y[a], dz = t.z[b] - t.z[a], h = Math.hypot(dx, dz), q = Math.hypot(h, dy);
     t.tx[i] = dx / q; t.ty[i] = dy / q; t.tz[i] = dz / q; t.rx[i] = -dz / h; t.rz[i] = dx / h;
@@ -74,7 +74,7 @@ export function createTrack() {
     let f = ((x - t.x[i]) * (t.x[j] - t.x[i]) + (z - t.z[i]) * (t.z[j] - t.z[i])) / Math.max(1e-6, d2(j, t.x[i], t.z[i]));
     if (f < 0) { f = clamp(1 + ((x - t.x[i]) * (t.x[i] - t.x[h]) + (z - t.z[i]) * (t.z[i] - t.z[h])) / Math.max(1e-6, d2(h, t.x[i], t.z[i])), 0, 1); i = h; } else f = clamp(f, 0, 1);
     const k = (i + 1) % N, rx = lerp(t.rx[i], t.rx[k], f), rz = lerp(t.rz[i], t.rz[k], f), px = lerp(t.x[i], t.x[k], f), pz = lerp(t.z[i], t.z[k], f);
-    return { i, f, s: (t.s[i] + f * STEP) % L, lateral: (x - px) * rx + (z - pz) * rz, dist: Math.hypot(x - px, z - pz) };
+    return { i, f, s: (((i + f) / N) * L) % L, lateral: (x - px) * rx + (z - pz) * rz, dist: Math.hypot(x - px, z - pz) };
   };
   const at = (arr, i, f) => lerp(arr[i], arr[(i + 1) % N], f);
   t.at = (arr, s) => { s = ((s % L) + L) % L; const q = (s / L) * N, i = Math.floor(q) % N; return at(arr, i, q - Math.floor(q)); };

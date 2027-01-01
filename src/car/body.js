@@ -5,7 +5,7 @@ import { REG, uvSkin, uvIn, swatch } from './atlas.js';
 /* ---------- monocoque ---------- */
 //            z     top   bottom wTop  wMid  wBot
 const TUB = [[2.872, 0.222, 0.218, 0.001, 0.001, 0.001], [2.868, 0.258, 0.182, 0.060, 0.074, 0.054], [2.75, 0.298, 0.158, 0.088, 0.112, 0.082], [2.45, 0.362, 0.165, 0.104, 0.128, 0.092], [2.1, 0.436, 0.192, 0.122, 0.146, 0.098],
-  [1.75, 0.502, 0.215, 0.146, 0.172, 0.108], [1.4, 0.562, 0.208, 0.176, 0.206, 0.128], [1.05, 0.612, 0.168, 0.222, 0.262, 0.172], [0.72, 0.65, 0.112, 0.292, 0.342, 0.25], [0.35, 0.672, 0.07, 0.345, 0.402, 0.33], [-0.05, 0.695, 0.06, 0.36, 0.42, 0.36], [-0.3, 0.71, 0.06, 0.34, 0.41, 0.36], [-0.52, 0.71, 0.06, 0.31, 0.38, 0.36]];
+  [1.75, 0.502, 0.215, 0.146, 0.172, 0.108], [1.4, 0.588, 0.208, 0.176, 0.206, 0.128], [1.05, 0.636, 0.168, 0.222, 0.262, 0.172], [0.72, 0.622, 0.112, 0.292, 0.342, 0.25], [0.35, 0.668, 0.07, 0.345, 0.402, 0.33], [-0.05, 0.695, 0.06, 0.36, 0.42, 0.36], [-0.3, 0.71, 0.06, 0.34, 0.41, 0.36], [-0.52, 0.71, 0.06, 0.31, 0.38, 0.36]];
 export const tub = new Skin(TUB.map(([z, t, b, wt, wm, wb]) => ({ z, p: [[0, t + 0.012], [wt * 0.55, t + 0.011], [wt, t], [wm * 0.985, t - (t - b) * 0.18], [wm, t - (t - b) * 0.5], [lerp(wm, wb, 0.5), b + (t - b) * 0.16], [wb * 0.9, b], [wb * 0.45, b], [0, b]] })), 1.1);
 const CK = [0.66, -0.33, 0.238]; // cockpit opening: front z, rear z, half width
 export const openHalf = (z) => { if (z >= CK[0] || z < CK[1]) return 0; const f = (CK[0] - z) / 0.42; return CK[2] * (f >= 1 ? 1 : Math.pow(1 - Math.pow(1 - f, 2.3), 1 / 2.1)) * (z < -0.2 ? 1 - 0.0 * (z + 0.2) : 1); };
@@ -36,7 +36,7 @@ const full = (skin, C, v0 = () => 0, v1 = () => 1) => (reg, zs, warpUV) => { // 
 };
 
 export function buildBody(b, q) {
-  const hero = q >= 0.9, mid = q > 0.3, I = (n, m = 2) => Math.max(m, Math.round(n * q)), P = { rough: 0.32, coat: 1 };
+  const hero = q >= 0.7, mid = q > 0.3, I = (n, m = 2) => Math.max(m, Math.round(n * q)), P = { rough: 0.32, coat: 1 };
   /* tub: two sheets, forward closed part and trimmed cockpit part */
   const zs = rowsZ([[2.8719, 2], [2.869, 3], [2.86, 3], [2.83, 3], [2.77, 5], [2.1, 10], [1.2, 9], [CK[0], 0]], q); 
   b.patch('paint', ...full(tub, I(15, 6))(REG.tub, zs), { ...P, ref: 1 });
@@ -95,7 +95,7 @@ function halo(b, q) {
   // rear mounts
   mirrorX((s) => b.blob('paint', [0.292, 0.70, -0.37], [0.045, 0.04, 0.075], 0.7, { s, thin: 1, rough: 0.35, coat: 1, uv: swatch(3) }, null, Math.max(4, Math.round(9 * q))));
   // windscreen lip in front of the cockpit
-  const W = Math.max(6, Math.round(24 * q)); for (const f of [1, -1]) b.patch('misc', 4, W + 1, (i, j, o) => { const a = (j / W) * 2 - 1, k = i / 3, z = CK[0] - 0.15 * Math.pow(Math.abs(a), 1.8), h = openHalf(z), y = tub.at(z, tub.vAtX(z, h))[1], e = Math.pow(1 - a * a, 1.4); o.x = Math.sign(a) * (h + 0.007 + 0.002 * f); o.z = z + 0.007 + 0.002 * f - k * 0.02 * e; o.y = y - 0.004 + (0.004 + 0.044 * k) * e; }, { face: f > 0 ? [0, 0.1, 1] : [0, 0.1, -1], color: '#0b0d10', rough: 0.08, metal: 0.1 });
+  const W = Math.max(6, Math.round(24 * q)); for (const f of [1, -1]) b.patch('misc', 4, W + 1, (i, j, o) => { const a = (j / W) * 2 - 1, k = i / 3, z = CK[0] - 0.15 * Math.pow(Math.abs(a), 1.8), h = openHalf(z), y = tub.at(z, tub.vAtX(z, h))[1], e = Math.pow(1 - a * a, 1.4); o.x = Math.sign(a) * (h + 0.007 + 0.002 * f); o.z = z + 0.007 + 0.002 * f - k * 0.02 * e; o.y = y - 0.004 + (0.003 + 0.004 * k) * e; }, { face: f > 0 ? [0, 0.1, 1] : [0, 0.1, -1], color: '#0b0d10', rough: 0.08, metal: 0.1 });
 }
 function mirrors(b, q) {
   const I = (n, m) => Math.max(m, Math.round(n * q)), S = I(9, 4);
@@ -103,7 +103,7 @@ function mirrors(b, q) {
     const cx = 0.60, cy = 0.755, z = 0.385, L = S * 2, loop = Array.from({ length: L }, (_, i) => { const a = (i / L) * TAU, p = (x, e) => Math.sign(x) * Math.abs(x) ** e; return [p(Math.cos(a), 0.62), p(Math.sin(a), 0.62)]; });
     const R = [[0.0, 0.0, 0.078], [0.5, 0.45, 0.074], [0.8, 0.76, 0.055], [0.96, 0.95, 0.024], [1, 1, -0.006], [0.99, 0.99, -0.014], [0.93, 0.9, -0.014], [0.92, 0.88, -0.006]];
     b.patch('paint', R.length, L + 1, (i, j, o) => { const p = loop[j % L], r = R[i]; o.x = cx + p[0] * 0.098 * r[0] + 0; o.y = cy + p[1] * 0.031 * r[1] + p[0] * 0.004; o.z = z + r[2] - 0.02 * p[0] * r[0]; uvIn(o, REG.mirror, 0.18 + p[0] * r[0] * 0.14 * s, 0.11 - p[1] * r[1] * 0.045); }, { s, thin: 1, rough: 0.32, coat: 1 });
-    b.patch('misc', 2, L + 1, (i, j, o) => { const p = loop[j % L]; o.x = cx + p[0] * 0.0905 * i; o.y = cy + p[1] * 0.0275 * i; o.z = z - 0.006 - 0.02 * p[0] * i; }, { s, thin: 1, face: [0, 0, -1], color: '#dfe6ee', metal: 1, rough: 0.015 });
+    b.patch('misc', 2, L + 1, (i, j, o) => { const p = loop[j % L]; o.x = cx + p[0] * 0.0905 * i; o.y = cy + p[1] * 0.0275 * i; o.z = z - 0.006 - 0.02 * p[0] * i; }, { s, thin: 1, face: [0, 0, -1], color: '#dfe6ee', metal: 1, rough: 0.015, glow: 25 });
     for (const [x0, y0, z0, x1] of [[0.345, 0.655, 0.40, 0.535], [0.60, 0.625, 0.33, 0.615]]) b.sweep('carbon', [[x0, y0, z0], [lerp(x0, x1, 0.55), lerp(y0, cy, x1 > 0.6 ? 0.5 : 0.75), lerp(z0, z + 0.03, 0.5)], [x1, x1 > 0.6 ? cy - 0.025 : cy - 0.004, z + 0.03]], strut(I(10, 6)), () => [0.034, 0.009], { s, thin: 1, up: [0, 1, 0.01], cap: 0 });
   });
 }
