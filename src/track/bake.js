@@ -38,12 +38,12 @@ export function createBaker(renderer, aniso) {
     },
     /** Lay up to three photographs over a generated tile. Each is flattened (its slow light and dark areas removed, which hides the repeat) and graded to
      *  the generated average colour; patches of them meet along a tiling noise frontier. own: share of the generated tile, contrast/relief: strength, high: mean height. */
-    fuse(gen, size, names, { own = 0, contrast = 1, relief = 1, high = 0.5, rough = [0.1, 0.9] } = {}) {
+    fuse(gen, size, names, { own = 0, even = 0.65, contrast = 1, relief = 1, high = 0.5, rough = [0.1, 0.9] } = {}) {
       const P = names.map(photo).filter(Boolean); if (!P.length) return gen; while (P.length < 3) P.push(P[P.length - 1]);
       const u = { gm: { value: gen.map }, gn: { value: gen.nrm } }; P.forEach((p, i) => { u[`d${i}`] = { value: p.diff }; u[`n${i}`] = { value: p.nor }; u[`a${i}`] = { value: p.arm }; });
       const head = `uniform sampler2D gm, gn, d0, d1, d2, n0, n1, n2, a0, a1, a2;
-        vec3 flat3(sampler2D t, vec2 uv){ vec3 m = textureLod(t,uv,12.0).rgb; return pow(max(texture(t,uv).rgb,vec3(0.002))/mix(m,textureLod(t,uv,6.0).rgb,0.65), vec3(${contrast.toFixed(2)})); }
-        vec4 share(vec2 uv){ float a = tfbm(uv,5,4,71), b = tfbm(uv,6,4,83), c = tfbm(uv,7,4,97); vec3 w = vec3(1.0-smoothstep(0.50,0.56,a), 0.0, 0.0); w.z = (1.0-w.x)*smoothstep(0.49,0.55,b); w.y = 1.0-w.x-w.z; return vec4(w, ${own.toFixed(2)} <= 0.0 ? 0.0 : smoothstep(0.06,-0.06,c-0.5-(${own.toFixed(2)}-0.5)*0.34)); }\n`;
+        vec3 flat3(sampler2D t, vec2 uv){ vec3 m = textureLod(t,uv,12.0).rgb; return pow(max(texture(t,uv).rgb,vec3(0.002))/mix(m,textureLod(t,uv,${even > 0.8 ? '5.0' : '6.0'}).rgb,${even.toFixed(2)}), vec3(${contrast.toFixed(2)})); }
+        vec4 share(vec2 uv){ float a = tfbm(uv,5,4,71), b = tfbm(uv,6,4,83), c = tfbm(uv,${even > 0.8 ? 26 : 7},3,97); vec3 w = vec3(1.0-smoothstep(0.50,0.56,a), 0.0, 0.0); w.z = (1.0-w.x)*smoothstep(0.49,0.55,b); w.y = 1.0-w.x-w.z; return vec4(w, ${own.toFixed(2)} <= 0.0 ? 0.0 : smoothstep(0.06,-0.06,c-0.5-(${own.toFixed(2)}-0.5)*0.34)); }\n`;
       const map = run(size, `${head} void main(){ vec4 w = share(vUv), g = texture(gm,vUv); vec3 mg = textureLod(gm,vUv,12.0).rgb; mg *= mg; vec3 f = flat3(d0,vUv)*w.x+flat3(d1,vUv)*w.y+flat3(d2,vUv)*w.z; float l = dot(f,vec3(0.33)), h = clamp(${high.toFixed(2)}*(0.4+0.6*l)*(0.5+0.5*(texture(a0,vUv).r*w.x+texture(a1,vUv).r*w.y+texture(a2,vUv).r*w.z)),0.0,1.0); outC = mix(vec4(sqrt(clamp(f*mg,0.0,1.0)),h), g, w.w); }`, u);
       const nrm = run(size, `${head} vec4 q(sampler2D n, sampler2D a, vec2 uv){ vec3 v = texture(n,uv).xyz*2.0-1.0, o = texture(a,uv).xyz; return vec4(v.xy/max(v.z,0.3)*${relief.toFixed(2)}, o.r, o.g); }
         void main(){ vec4 w = share(vUv), g = texture(gn,vUv), v = q(n0,a0,vUv)*w.x+q(n1,a1,vUv)*w.y+q(n2,a2,vUv)*w.z; outC = mix(vec4(clamp(v.xy*0.25+0.5,0.0,1.0), clamp(v.z,0.25,1.0), clamp(mix(${rough[0].toFixed(2)},${rough[1].toFixed(2)},v.w),0.0,1.0)), g, w.w); }`, u);
@@ -85,6 +85,6 @@ export function bakeAll(renderer, quality) {
   return { noise, aniso,
     asphalt: B.fuse(asphalt, S, ['asphalt_pit_lane', 'clean_asphalt'], { contrast: 1.15, relief: 0.9, high: 0.1, rough: [0.6, 0.95] }),
     grass: B.fuse(grass, S, ['leafy_grass', 'sparse_grass', 'withered_grass'], { own: 0.2, contrast: 1.1, relief: 0.9, high: 0.55, rough: [0.6, 0.9] }),
-    gravel: B.fuse(gravel, S, ['gravelly_sand'], { own: 0.35, contrast: 1.15, relief: 1.1, high: 0.4, rough: [0.7, 0.95] }),
+    gravel: B.fuse(gravel, S, ['gravelly_sand'], { own: 0.35, even: 0.95, contrast: 1.15, relief: 1.1, high: 0.4, rough: [0.7, 0.95] }),
     concrete: B.fuse(concrete, Math.min(1024, S), ['concrete_wall_008'], { contrast: 1.1, relief: 1, high: 0.5, rough: [0.45, 0.95] }) };
 }
