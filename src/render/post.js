@@ -88,7 +88,8 @@ void main(){
     for(int i=0;i<TAPS;i++){ if(i>=n) break;
       float u=(float(i)+j)/float(n),an=a+float(i)*2.3999632; vec2 uv=vUv+v*proj.zw*(u-.5)+vec2(cos(an)*proj.y/proj.x,sin(an))*C*sqrt(fract(u*7.+j));
       if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) continue;
-      vec4 s=gb(uv); float front=clamp((z-s.w)/(z*.04+.05),0.,1.),sv=length(streak(s)),keep=max(clamp(sv/max(len,.01),0.,1.)*step(.7,len),C>.0006?clamp(coc(s.w)/C,0.,1.):0.); // nearer, sharper things never smear over what is behind them
+      vec4 s=gb(uv); vec2 o1=proj.zw*vec2(.9,-.9); float fz=min(zAt(uv),min(min(zAt(uv+proj.zw*.9),zAt(uv-proj.zw*.9)),min(zAt(uv+o1),zAt(uv-o1)))),front=clamp((z-fz)/(z*.04+.05),0.,1.),sv=length(streak(s)),keep=max(clamp(sv/max(len,.01),0.,1.)*step(.7,len),C>.0006?clamp(coc(s.w)/C,0.,1.):0.); // nearer, sharper things never smear over what is behind them
+      if(s.w-fz>fz*.04+.05) keep=0.; /* thin edge the half-res buffer missed: do not let it leak */
       float w=mix(1.,keep,front)*(len>.7?.5-.5*cos(6.2831853*u)+.02:1.); vec3 q=min(safe(textureLod(tColor,uv,0.).rgb),vec3(60.)); A+=shade(q,aoOf(s.z))*w; W+=w; // soft shutter: a box one turns lettering into double images
     }
     c=A/W;

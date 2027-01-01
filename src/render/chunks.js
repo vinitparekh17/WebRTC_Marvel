@@ -65,11 +65,11 @@ export function installChunks(atmo) {
 	#if defined( STANDARD ) && ! defined( HGP_CAR )
 	{ // asphalt into the sun: traffic polishes the tops of the aggregate, a second, tighter lobe that one roughness value cannot give. Dark, neutral, level, rough surfaces only
 		vec3 hc = material.diffuseColor; float hm = max( hc.r, max( hc.g, hc.b ) ), hs = ( hm - min( hc.r, min( hc.g, hc.b ) ) ) / ( hm + 1e-4 );
-		float hw = smoothstep( .9, .97, dot( geometryNormal, viewMatrix[ 1 ].xyz ) ) * ( 1. - smoothstep( .12, .22, hm ) ) * ( 1. - smoothstep( .22, .4, hs ) ) * smoothstep( .35, .55, material.roughness );
+		float hw = smoothstep( .78, .96, dot( geometryNormal, viewMatrix[ 1 ].xyz ) ) * ( 1. - smoothstep( .14, .36, hm ) ) * ( 1. - smoothstep( .25, .6, hs ) ) * smoothstep( .25, .45, material.roughness );
 		if ( hw > 0. ) {
 			vec3 hh = normalize( directLight.direction + geometryViewDir ); float nh = saturate( dot( geometryNormal, hh ) ), nl = saturate( dot( geometryNormal, directLight.direction ) ), nv = max( dot( geometryNormal, geometryViewDir ), .06 ), vh = saturate( dot( geometryViewDir, hh ) );
 			float a2 = .042, dd = nh * nh * ( a2 - 1. ) + 1., D = a2 / ( 3.14159 * dd * dd ), V = .5 / ( nl * sqrt( a2 + ( 1. - a2 ) * nv * nv ) + nv * sqrt( a2 + ( 1. - a2 ) * nl * nl ) ), F = .04 + .96 * pow( 1. - vh, 5. );
-			reflectedLight.directSpecular += directLight.color * nl * min( D * V * F, 6. ) * .17 * hw * vec3( .95, 1., 1.08 );
+			reflectedLight.directSpecular += directLight.color * nl * min( D * V * F, 6. ) * .12 * hw * vec3( .95, 1., 1.08 );
 			vec3 hk = mix( vec3( 1. ), vec3( .9, .985, 1.17 ), hw ); reflectedLight.directDiffuse *= hk; reflectedLight.directSpecular *= hk; // binder is faintly blue-black, not brown
 		}
 	}
@@ -113,6 +113,7 @@ export function installChunks(atmo) {
 		#else
 		float q = d * 1e-4;
 		#endif
+		q *= d / ( d + 380. ); // clear air up close: long lenses looking towards the sun must not turn the first few hundred metres into a veil
 		vec3 t = exp( -q * vec3( .86, 1., 1.24 ) - far * far * far * far * 3.2 );
 		return col * t + hgpHaze( w ) * ( 1. - t );
 	}
