@@ -34,8 +34,8 @@ export function wallContacts(car, track, dt) {
     const hit = -vn, y = car.pos.y + 0.35, scrape = Math.min(1, Math.abs(vt) / 60) * 0.35;
     if (hit > 1.2 || Math.abs(vt) > 3) addImpact(car, car.pos.x + rx, y, car.pos.z + rz, nx, 0, nz, clamp(Math.max(hit / 18, scrape), 0.03, 1), hit > 1.6 ? 'wall' : 'scrape');
     if (hit > 3) { car.damage = Math.min(1, car.damage + (hit - 3) * 0.012); car.lastHit = { time: car.clock, strength: hit, kind: 'wall', other: -1 }; }
-    // the barrier drags along the car for as long as it touches
-    if (Math.abs(vt) > 1) { const d = Math.min(0.9, 5 * dt / Math.abs(vt)) * vt; b.vx -= tx * d; b.vz -= tz * d; }
+    // the barrier drags along the car for as long as it touches, but lets go at walking pace so it can always be driven away from
+    if (Math.abs(vt) > 3) { const d = Math.min(0.9, 5 * clamp((Math.abs(vt) - 3) / 7, 0, 1) * dt / Math.abs(vt)) * vt; b.vx -= tx * d; b.vz -= tz * d; }
   }
   if (push > 0) { b.x += pnx * push; b.z += pnz * push; car.pos.x += pnx * push; car.pos.z += pnz * push; b.wy *= 1 - 1.5 * dt; }
 }
@@ -44,7 +44,8 @@ const cornerOf = (c, k, s, co) => { const lx = SX[k] * HW, lz = SZ[k] * HL; corn
 export function carContacts(cars) {
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
     const a = cars[i], b = cars[j], dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-    if (dx * dx + dz * dz > 34 || a.ghost > 0 || b.ghost > 0) continue;
+    if (dx * dx + dz * dz > 34) continue;
+    if (a.ghost > 0 || b.ghost > 0) { if (a.ghost > 0) a.ghost = Math.max(a.ghost, 0.1); if (b.ghost > 0) b.ghost = Math.max(b.ghost, 0.1); continue; } // stay untouchable until clear of everyone
     const sa = Math.sin(a.yaw), ca = Math.cos(a.yaw), sb = Math.sin(b.yaw), cb = Math.cos(b.yaw);
     // separating axes: each car's side (cos, -sin) and forward (sin, cos)
     const cc = Math.abs(ca * cb + sa * sb), sc = Math.abs(sa * cb - ca * sb);

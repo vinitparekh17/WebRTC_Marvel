@@ -10,6 +10,10 @@ const GRIP = { asphalt: 1, runoff: 0.98, kerb: 0.93, grass: 0.5, gravel: 0.56 },
 // static suspension compression that carries the weight with no aero: puts the car origin on the ground plane
 const FS = [0, 1].map((a) => (P.mass * G * (a ? 0.5 - P.cgZ / 3.5 : 0.5 + P.cgZ / 3.5)) / 2), X0 = [FS[0] / (P.k[0]), FS[0] / P.k[0], FS[1] / P.k[2], FS[1] / P.k[2]];
 
+/** On-demand reset: hold time, time held by the marshals, and the shortest time between two requests (s). */
+export const RESET = { hold: 0.7, wait: 1.2, cooldown: 8 };
+
+const plank = {};
 export function createCar({ id, driver, team, track, assists }) {
   const car = {
     id, driver, team, assists: assists || { abs: true, tc: true, steer: true, autoGear: true }, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3(), angVel: new THREE.Vector3(), renderPos: new THREE.Vector3(), renderQuat: new THREE.Quaternion(), yaw: 0,
@@ -18,7 +22,7 @@ export function createCar({ id, driver, team, track, assists }) {
     wheels: WX.map((x, i) => ({ x, y: P.R, z: WZ[i], spin: 0, spinVel: 0, steer: 0, slip: 0, slipRatio: 0, slipAngle: 0, load: 1, surface: 'asphalt', contact: true, compression: 0, temp: 90, wear: 0, locked: false,
       sf: { y: 0, nx: 0, ny: 1, nz: 0, type: 'asphalt', i: 0, s: 0, lateral: 0 }, gx: 0, gz: 0, pen: 0, fz: 2000, fy: 0, fx: 0, mu: 1.7 })),
     body: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, ax: 0, ay: 0, az: 0 },
-    track, prevUp: false, prevDown: false, prevDrs: false, shiftT: 0, shiftWait: 0, revT: 0, stuckT: 0, flipT: 0, delta: 0, clutch: 0, tcCut: 1, betaF: 0, betaR: 0, needReset: false,
+    track, prevUp: false, prevDown: false, prevDrs: false, shiftT: 0, shiftWait: 0, revT: 0, stuckT: 0, flipT: 0, delta: 0, clutch: 0, tcCut: 1, betaF: 0, betaR: 0, needReset: false, resetT: 0, resetWait: 0, resetCool: 0, stuck: false, tryT: 0, safeS: undefined,
   };
   const b = car.body, pp = new THREE.Vector3(), pq = new THREE.Quaternion();
   const place = (g, v = 0) => {
@@ -35,11 +39,15 @@ export function createCar({ id, driver, team, track, assists }) {
   /** Put the car at arc length s and lateral offset, moving at v m/s along the track. */
   car.placeAt = (s, lateral = 0, v = 0) => { const g = track.point(s, lateral); g.s = ((s % track.length) + track.length) % track.length; g.lat = lateral; place(g, v); };
   car.placeOnGrid = (k) => { const g = track.gridSlot(k); const p = track.project(g.x, g.z); g.s = p.s; g.lat = p.lateral; place(g, 0); };
-  /** Marshals put the car back on the road, facing the right way, and it cannot be hit for a moment. */
+  /** 0 clean, 1 light, 2 heavy, 3 severe. */
+  Object.defineProperty(car, 'damageState', { enumerable: true, get: () => (car.damage < 0.08 ? 0 : car.damage < 0.3 ? 1 : car.damage < 0.6 ? 2 : 3) });
+  /** Marshals put the car back where it left the road, at rest and facing the right way, hold it while they patch half the damage, then let it go.
+   *  It cannot be hit until it is moving and clear. Players ask with controls.reset held RESET.hold seconds; about 5 s lost in all. */
   car.reset = (cars) => {
+    const back = car.safeS === undefined ? 0 : (car.s - car.safeS + track.length) % track.length, s = back < 200 ? car.safeS ?? car.s : car.s; car.s = s; // no ground gained by leaving the road
     const lim = track.at(track.half, car.s) - 1.6; let best = clamp(car.lateral, -lim, lim), score = -1;
     if (cars) for (const l of [best, 0, -lim, lim]) { let m = 1e9; for (const o of cars) if (o !== car) { let d = o.s - car.s; if (d > track.length / 2) d -= track.length; else if (d < -track.length / 2) d += track.length; m = Math.min(m, Math.hypot(d * 0.4, o.lateral - l)); } if (m > score + 0.5) { score = m; best = l; } }
-    car.placeAt(car.s, best, 8); car.ghost = 2.5; car.resets++;
+    car.placeAt(car.s, best, 0); car.ghost = RESET.wait + 2.5; car.resetWait = RESET.wait; car.resetCool = RESET.cooldown; car.resetT = 0; car.stuck = false; car.tryT = 0; car.damage = Math.max(0, car.damage * 0.5 - 0.02); car.resets++;
   };
   car.setControls = (c) => { car.controls = c; };
   car.savePrev = () => { pp.copy(car.pos); pq.copy(car.quat); };
@@ -53,13 +61,18 @@ const latCap = (car) => { let f = 0; for (const w of car.wheels) f += w.fz * w.m
 function driverInputs(car, dt) {
   const c = car.controls, v = car.speed, grid = c.revs !== undefined, ai = c.steerAngle !== undefined, help = car.assists.steer !== false;
   let thr = clamp(c.throttle || 0, 0, 1), brk = clamp(c.brake || 0, 0, 1), st = clamp(c.steer || 0, -1, 1);
+  // reset on request: progress of the hold is car.resetT / RESET.hold
+  car.resetCool = Math.max(0, car.resetCool - dt); car.resetT = c.reset && !grid && !car.finished && car.resetCool <= 0 ? car.resetT + dt : 0; if (car.resetT >= RESET.hold) car.needReset = true;
+  if (car.resetWait > 0) { car.resetWait -= dt; thr = 0; brk = 1; }
   if (!(thr >= 0)) thr = 0; if (!(brk >= 0)) brk = 0; if (!(st >= -1)) st = 0;
   // reverse gear: hold the brake at a standstill
-  if (!grid && !ai) {
+  if (car.resetWait > 0) { car.revT = 0; car.gear = 1; brk = 1; }
+  else if (ai && c.reverse && !grid) { if (car.forwardSpeed < 1.5) car.gear = -1; }
+  else if (!grid && !ai) {
     if (car.gear > 0) { car.revT = v < 0.8 && brk > 0.5 && thr < 0.1 ? car.revT + dt : 0; if (car.revT > 0.35) { car.gear = -1; car.revT = 0; } }
     else if (thr > 0.1 && car.forwardSpeed > -1.2) car.gear = 1;
   } else if (car.gear < 1 && car.forwardSpeed > -2) car.gear = 1;
-  if (car.gear < 0) { const q = thr; thr = brk * 0.45 * clamp((13 + car.forwardSpeed) / 4, 0, 1); brk = q; }
+  if (car.gear < 0) { const q = thr; thr = brk * 0.8 * clamp((13 + car.forwardSpeed) / 4, 0, 1); brk = q; }
   // pedals: quick but not instantaneous, so digital buttons still give usable modulation
   car.throttle = approach(car.throttle, thr, dt * (thr > car.throttle ? (ai ? 9 : 5.5) : 14)); car.brake = approach(car.brake, brk, dt * (brk > car.brake ? (ai ? 14 : 9) : 14));
   // steering
@@ -135,7 +148,7 @@ function stepCar(car, dt, track) {
   for (let i = car.impacts.length - 1; i >= 0; i--) { const m = car.impacts[i]; m.age = car.clock - m.born; if (m.age > 0.055) car.impacts.splice(i, 1); }
   car.slipstream += ((car.slipTarget || 0) - car.slipstream) * Math.min(1, dt * 5); car.dirtyAir += ((car.dirtyTarget || 0) - car.dirtyAir) * Math.min(1, dt * 7);
   const h = dt / SUB, IM = 1 / P.mass, v2 = car.speed * car.speed, tc = ai || as.tc !== false, abs = ai || as.abs !== false, stab = ai || as.steer !== false;
-  const aeroDamage = 1 - 0.1 * car.damage, dragK = P.drag * (car.drs ? P.drsDrag : 1) * (1 - 0.28 * car.slipstream) * (1 + 0.05 * car.damage);
+  const aeroDamage = 1 - 0.1 * car.damage, dragK = P.drag * (car.drs ? P.drsDrag : 1) * (1 - 0.42 * car.slipstream) * (1 + 0.05 * car.damage);
   const g = car.gear, ratio = g > 0 ? P.ratio[g - 1] : -P.revRatio, aRatio = Math.abs(ratio);
   const tempF = (t) => { const d = t - 98; return 1 - (d < 0 ? 0.000022 : 0.00003) * d * d; };
   // surface under each wheel, sampled once per step; substeps use its tangent plane
@@ -155,8 +168,8 @@ function stepCar(car, dt, track) {
     if (n) { qx = q.x; qy = q.y; qz = q.z; qw = q.w; m00 = 1 - 2 * (qy * qy + qz * qz); m01 = 2 * (qx * qy - qz * qw); m02 = 2 * (qx * qz + qy * qw); m10 = 2 * (qx * qy + qz * qw); m11 = 1 - 2 * (qx * qx + qz * qz); m12 = 2 * (qy * qz - qx * qw); m20 = 2 * (qx * qz - qy * qw); m21 = 2 * (qy * qz + qx * qw); m22 = 1 - 2 * (qx * qx + qy * qy); }
     const vf = b.vx * m02 + b.vy * m12 + b.vz * m22, vf2 = vf * vf;
     // ---- aero
-    const ride = clamp(1.05 - (W[2].pen + W[3].pen) * -1.1 - Math.abs(car.betaR) * 0.9, 0.7, 1.1); // sealed floor works harder near the ground, stalls sideways
-    const DF = P.down * vf2 * aeroDamage * ride, dfF = DF * P.aeroBal * (1 - 0.2 * car.dirtyAir), dfR = DF * (1 - P.aeroBal) * (car.drs ? P.drsRear : 1) * (1 - 0.09 * car.dirtyAir), vl = Math.hypot(b.vx, b.vy, b.vz), dr = dragK * vl;
+    const ride = clamp(1.08 - (W[2].pen + W[3].pen) * -1.1 - Math.abs(car.betaR) * 0.9, 0.7, 1.1); // sealed floor works harder near the ground, stalls sideways
+    const DF = P.down * vf2 * aeroDamage * ride, dfF = DF * P.aeroBal * (1 - 0.15 * car.dirtyAir), dfR = DF * (1 - P.aeroBal) * (car.drs ? P.drsRear : 1) * (1 - 0.07 * car.dirtyAir), vl = Math.hypot(b.vx, b.vy, b.vz), dr = dragK * vl;
     car.downforce = dfF + dfR;
     let Fx = -m01 * (dfF + dfR) - b.vx * dr, Fy = -m11 * (dfF + dfR) - b.vy * dr - P.mass * G, Fz = -m21 * (dfF + dfR) - b.vz * dr;
     // body-frame torques: pitch (about left axis), yaw, roll
@@ -189,6 +202,8 @@ function stepCar(car, dt, track) {
       if (T1 < Td * 0.97) tcOn = true; Td = T1;
     }
     const dW = W[2].spinVel - W[3].spinVel, lsdMax = 90 + 0.32 * Math.abs(Td), lsd = clamp(dW * 110, -lsdMax, lsdMax);
+    // off the road at walking pace the differential locks: drive goes to whichever rear wheel has the ground
+    const lock = off ? clamp(1.6 - Math.abs(vf) / 10, 0, 1) : 0, m2 = W[2].mu * W[2].fz, m3 = W[3].mu * W[3].fz, share = 0.5 + lock * (m2 / Math.max(1, m2 + m3) - 0.5);
     // ---- wheels
     for (let i = 0; i < 4; i++) {
       const w = W[i], sf = w.sf, front = i < 2, lx = WX[i], ly = -P.cgH, lz = WZ[i] - P.cgZ;
@@ -199,10 +214,11 @@ function stepCar(car, dt, track) {
       if (x > 0 && m11 > 0.2) {
         const mate = W[i ^ 1].pen, avg = (pen + mate) / 2;
         N = P.k[i] * x + P.arb[i] * (pen - mate) * 0.5 + P.heave[i] * Math.max(0, avg) - (vn < 0 ? P.cBump[i] : P.cReb[i]) * vn;
+        if (avg > P.packer) { N += P.packerK * (avg - P.packer); flatN = Math.max(flatN, avg - P.packer); }
         if (pen > P.stop) N += P.stopK * (pen - P.stop);
         N = clamp(N, 0, 26000);
       }
-      w.fz = N; w.contact = N > 0; w.compression = pen; if (pen > P.stop) flatN = Math.max(flatN, pen - P.stop);
+      w.fz = N; w.contact = N > 0; w.compression = pen;
       const hasN = N > 1;
       // wheel heading on the surface
       const d = front ? car.delta : 0, cd = Math.cos(d), sd = Math.sin(d); let fx = m02 * cd + m00 * sd, fy = m12 * cd + m10 * sd, fz = m22 * cd + m20 * sd; const fn = fx * sf.nx + fy * sf.ny + fz * sf.nz; fx -= fn * sf.nx; fy -= fn * sf.ny; fz -= fn * sf.nz; const fl = 1 / Math.max(1e-6, Math.hypot(fx, fy, fz)); fx *= fl; fy *= fl; fz *= fl;
@@ -213,14 +229,14 @@ function stepCar(car, dt, track) {
       const mag = hasN ? mu * N * (rho > 1e-3 ? tyreCurve(rho) / rho : P.B * P.C) : 0; // force per unit of normalised slip
       const Gk = mag / (P.kPk * den); // N per m/s of longitudinal slip speed
       // spin, implicit in the tyre force, so it is stable at any speed
-      let I = P.Iw[i], T = 0; if (!front) { T = Td / 2 + (i === 2 ? -lsd : lsd); if (engaged && car.shiftT <= 0) I += P.Ie * ratio * ratio * 0.5; }
+      let I = P.Iw[i], T = 0; if (!front) { T = Td * (i === 2 ? share : 1 - share) + (i === 2 ? -lsd : lsd); if (engaged && car.shiftT <= 0) I += P.Ie * ratio * ratio * 0.5; }
       const dn = I + h * Gk * P.R * P.R; let om = (I * w.spinVel + h * (T + Gk * P.R * vlong)) / dn;
       let Tb = car.brake * P.brakeT * (front ? P.bias : 1 - P.bias) * 0.5; if (!abs) Tb *= 0.62 + 0.38 * Math.min(1, car.speed / 65); if (car.hold) Tb = 4000;
       if (Tb > 0) {
         if (abs && !car.hold && Math.abs(vlong) > 2.5) { const m = mu * N, r = clamp(w.fy / Math.max(1, m), -0.98, 0.98); let lim = m * Math.sqrt(1 - r * r) * P.R * 0.97 + 15; if (ka < -P.kPk) lim *= clamp(1 + (ka + P.kPk) * 10, 0, 1); if (lim < Tb) { Tb = lim; absOn = true; } }
         const db = h * Tb / dn; om = Math.abs(om) <= db ? 0 : om - Math.sign(om) * db;
       }
-      const roll = ROLL[w.surface] * N * clamp(vlong * 0.5, -1, 1) * (w.surface === 'gravel' ? 0.75 + car.speed * 0.012 : 1);
+      const roll = ROLL[w.surface] * N * clamp(vlong * 0.5, -1, 1) * (w.surface === 'gravel' ? 0.2 + Math.min(1, car.speed / 14) * 0.55 + car.speed * 0.012 : w.surface === 'grass' ? 0.5 + Math.min(0.5, car.speed / 20) : 1);
       w.spinVel = om; let FX = clamp(Gk * (om * P.R - vlong), -mu * N, mu * N), FY = mag * ar; const tot = Math.hypot(FX, FY), mx = mu * N; if (tot > mx && tot > 0) { FX *= mx / tot; FY *= mx / tot; }
       w.fx = FX; w.fy = FY; w.slipRatio = ka; w.slipAngle = Math.atan(al); w.rho = rho; w.slideV = Math.hypot(om * P.R - vlong, vlat); w.locked = Math.abs(om) < 0.5 && Math.abs(vlong) > 5;
       FX -= roll;
@@ -243,6 +259,12 @@ function stepCar(car, dt, track) {
   qx = q.x; qy = q.y; qz = q.z; qw = q.w; m01 = 2 * (qx * qy - qz * qw); m11 = 1 - 2 * (qx * qx + qz * qz); m21 = 2 * (qy * qz + qx * qw); m02 = 2 * (qx * qz + qy * qw); m12 = 2 * (qy * qz - qx * qw); m22 = 1 - 2 * (qx * qx + qy * qy);
   const gy = (W[0].gy + W[1].gy + W[2].gy + W[3].gy) / 4, floor = m11 > 0.7 ? P.cgH - P.maxPen : 0.42, low = gy + floor - b.y;
   if (low > 0) { b.y += low; if (b.vy < 0) b.vy *= -0.1; if (m11 <= 0.7) { b.vx *= 0.985; b.vz *= 0.985; b.wx *= 0.96; b.wz *= 0.96; b.wy *= 0.97; } }
+  // a raised kerb between the wheels: the plank rides over it instead of sinking in
+  if (m11 > 0.9 && Math.abs(car.lateral) > track.half[car.trackIndex] - 1.3 && Math.abs(car.lateral) < track.half[car.trackIndex] + 2.6) {
+    const lx = m11 * m22 - m12 * m21, ly = m21 * m02 - m22 * m01, lz = m01 * m12 - m02 * m11; let need = 0;
+    for (let k = -1; k < 2; k++) { const d = 0.55 * k, sf = track.surfaceAt(b.x - m01 * P.cgH + lx * d, b.z - m21 * P.cgH + lz * d, car.trackIndex, plank); need = Math.max(need, sf.y - P.plank - (b.y - m11 * P.cgH + ly * d)); }
+    if (need > 0) { b.y += Math.min(need, 0.25 * dt); if (b.vy < 0 && need > 0.004) b.vy *= 0.8; }
+  }
   // ---- published state
   car.pos.set(b.x - m01 * P.cgH - m02 * P.cgZ, b.y - m11 * P.cgH - m12 * P.cgZ, b.z - m21 * P.cgH - m22 * P.cgZ); car.yaw = Math.atan2(m02, m22);
   const ax = (b.vx - vx0) / dt, ay = (b.vy - vy0) / dt + G, az = (b.vz - vz0) / dt, kf = Math.min(1, dt * 22);
@@ -261,14 +283,17 @@ function stepCar(car, dt, track) {
   if (car.boost) car.ers = Math.max(0, car.ers - P.boostPower * dt / (P.ersMJ * 1e6));
   else { const hv = car.brake > 0.05 && car.speed > 12 ? P.harvestP * Math.min(1, car.brake * 2) : car.throttle < 0.6 && car.speed > 25 ? 45e3 : 9e3 * (car.speed > 10 ? 1 : 0); car.ers = Math.min(1, car.ers + hv * dt / (P.ersMJ * 1e6)); }
   car.brakeTemp += (car.brake * car.speed * 9 - (car.brakeTemp - 120) * (0.12 + car.speed * 0.004)) * dt; car.brakeTemp = clamp(car.brakeTemp, 80, 1150);
-  if (flatN > 0.004 && car.speed > 35) addImpact(car, car.pos.x - m02 * 0.9, car.pos.y + 0.02, car.pos.z - m22 * 0.9, 0, 1, 0, clamp(flatN * 22, 0.05, 0.6), 'floor');
+  if (flatN > 0.0045 && car.speed > 35) addImpact(car, car.pos.x - m02 * 0.9, car.pos.y + 0.02, car.pos.z - m22 * 0.9, 0, 1, 0, clamp(flatN * 60, 0.05, 0.6), 'floor');
   // ---- where are we
   const p = track.project(car.pos.x, car.pos.z, car.trackIndex); car.trackIndex = p.i; car.s = p.s; car.lateral = p.lateral;
   let he = car.yaw - Math.atan2(track.tx[p.i], track.tz[p.i]); he = Math.atan2(Math.sin(he), Math.cos(he)); car.headingError = he; car.lateralSpeed = b.vx * track.rx[p.i] + b.vz * track.rz[p.i];
+  if (off < 4 && Math.abs(he) < 1.9 && Math.abs(car.lateral) < track.half[p.i] + 1.4) car.safeS = car.s;
   // ---- recovery
   car.flipT = m11 < 0.35 ? car.flipT + dt : 0;
-  const trying = !car.hold && (car.controls.throttle > 0.3 || (car.controls.brake > 0.5 && car.gear < 0));
+  const trying = !car.hold && car.resetWait <= 0 && (car.controls.throttle > 0.3 || (car.controls.brake > 0.5 && car.gear < 0));
   car.stuckT = trying && car.speed < 1.6 && car.clock > 1 ? car.stuckT + dt : Math.max(0, car.stuckT - dt * 2);
+  // prompt for the player: asking to move and not moving, or on the roof. Clears once the car is rolling.
+  car.tryT = (trying && car.speed < 2.5) || car.flipT > 0.5 ? car.tryT + dt : car.speed > 5 || !trying ? 0 : car.tryT; car.stuck = car.tryT > 1.1;
   const bad = !(b.x + b.y + b.z + b.vx + b.vy + b.vz + b.wx + b.wy + b.wz + q.x + q.w < 1e12) || Math.abs(b.y - gy) > 12;
   if (bad) { b.x = track.x[p.i] || 0; if (!(car.s >= 0)) { car.s = car.lastS || 0; car.lateral = 0; } } else car.lastS = car.s;
   if (bad || car.flipT > 1.6 || car.stuckT > 3.5) car.needReset = true;

@@ -16,11 +16,11 @@ export function createReflectionProbes({ renderer, scene, sky, size, manual }) {
   const wire = (slot) => { slot.car.visual.group.traverse((o) => { if (!o.isMesh) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m.isMeshStandardMaterial && !m.userData.noProbe && m.envMap !== slot.out.texture && (!m.envMap || m.userData.hgpProbe) && (m.metalness > 0.3 || m.clearcoat > 0 || m.roughness < 0.5)) { const first = !m.envMap; m.envMap = slot.out.texture; m.userData.hgpProbe = true; if (first) m.needsUpdate = true; } }); };
   return {
     textureFor(car) { return slots.find((s) => s.car === car)?.out?.texture || sky.environment; },
-    update(views) {
-      frame++; const n = Math.min(2, views.length);
-      for (let i = 0; i < n; i++) { const car = views[i].car; if (!car?.visual?.group) continue; const s = (slots[i] ||= make()); if (s.car !== car) { s.car = car; s.wired = -1e9; s.face = 0; s.fresh = true; } }
+    update(cars, skip) { // cars = the human players' cars
+      frame++; const n = Math.min(2, cars.length); if (!n || (skip && !manual && frame % 2 && !slots.some((s) => s.fresh))) return;
+      for (let i = 0; i < n; i++) { const car = cars[i]; if (!car?.visual?.group) continue; const s = (slots[i] ||= make()); if (s.car !== car) { s.car = car; s.wired = -1e9; s.face = 0; s.fresh = true; } }
       const pick = manual || slots.some((s) => s.fresh) ? null : slots[turn++ % n];
-      for (let i = 0; i < n; i++) { const s = slots[i]; if (!s?.car || (pick && s !== pick)) continue; if (manual || s.fresh) { const I = renderer.info.render, c = I.calls, t = I.triangles; s.face = 0; faces(s, 6); s.fresh = false; I.calls = c + Math.round((I.calls - c) / 6); I.triangles = t + Math.round((I.triangles - t) / 6); } // still captures catch up all six faces; count them as the one per frame the game really draws
+      for (let i = 0; i < n; i++) { const s = slots[i]; if (!s?.car || (pick && s !== pick)) continue; if (manual || s.fresh) { const I = renderer.info.render, c = I.calls, t = I.triangles; s.face = 0; faces(s, 6); s.fresh = false; I.calls = c + Math.round((I.calls - c) / 6 / n); I.triangles = t + Math.round((I.triangles - t) / 6 / n); } // still captures catch up all six faces; count them as the one face per frame (shared by all views) the game really draws
         else faces(s, 1); }
       for (let i = 0; i < n; i++) { const s = slots[i]; if (s?.out && frame - s.wired > 90) { s.wired = frame; wire(s); } }
     },

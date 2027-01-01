@@ -5,17 +5,18 @@ export const P = {
   mass: 800, cgH: 0.29, cgZ: -0.15, Ix: 950, Iy: 1050, Iz: 260, // pitch, yaw, roll
   halfW: 0.98, halfL: 2.72,
   R: 0.36, Iw: [1.1, 1.1, 1.5, 1.5], Ie: 0.022,
-  k: [150e3, 150e3, 135e3, 135e3], cBump: [5200, 5200, 5000, 5000], cReb: [7600, 7600, 7200, 7200], arb: [70e3, 70e3, 32e3, 32e3], heave: [30e3, 30e3, 26e3, 26e3],
-  stop: 0.05, stopK: 5.5e5, maxPen: 0.11, droop: 0.045,
+  k: [150e3, 150e3, 135e3, 135e3], cBump: [5200, 5200, 5000, 5000], cReb: [7600, 7600, 7200, 7200], arb: [70e3, 70e3, 32e3, 32e3], heave: [225e3, 225e3, 205e3, 205e3], // third spring: carries the downforce so the floor keeps its clearance
+  stop: 0.05, stopK: 5.5e5, packer: 0.012, plank: 0.024, packerK: 9e5, // packer: bump stop on the axle as a whole, well before the plank (28 mm) would touch
+  maxPen: 0.11, droop: 0.045,
   // tyres: mu at reference load, load sensitivity, slip at peak
   mu: [1.78, 1.78, 1.86, 1.86], fz0: 2000, sens: 0.043, aPk: [0.128, 0.128, 0.112, 0.112], kPk: 0.1, C: 1.42, B: 1.99,
   // aero (N per (m/s)^2)
   drag: 0.86, down: 2.40, aeroZf: 1.75, aeroZr: -1.75, aeroBal: 0.45, aeroH: 0.32,
-  drsDrag: 0.77, drsRear: 0.74,
+  drsDrag: 0.72, drsRear: 0.74,
   power: 702e3, boostPower: 120e3, eff: 0.93, ersMJ: 3.0, harvestP: 170e3,
   brakeT: 15200, bias: 0.56,
   idle: 4000, shiftRpm: 11850, maxRpm: 12300, launchRpm: 9500, shiftTime: 0.045, downTime: 0.07,
-  topKmh: [98, 131, 165, 201, 238, 276, 314, 352], // at maxRpm
+  topKmh: [98, 131, 165, 201, 238, 276, 318, 372], // at maxRpm
   torqueMap: [0.5, 0.66, 0.82, 0.94, 1, 1, 1, 1],
 };
 P.ratio = P.topKmh.map((v) => (P.maxRpm * Math.PI / 30) / (v / 3.6 / P.R));

@@ -18,5 +18,3 @@ export function getTvStations(track) {
   }
   list.sort((a, b) => a.s - b.s); cache.set(track, list); return list;
 }
-/** Index of the station that should be filming a car at arc length s: the next one ahead until the car is `past` metres beyond it. */
-export function stationFor(list, s, length, past = 34) { for (let i = 0; i < list.length; i++) if (s < list[i].s + past) return i; return 0; }

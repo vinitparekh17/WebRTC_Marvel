@@ -63,5 +63,15 @@ export function getLines(track) {
   for (let q = 0; q < 2 * N; q++) { const i = (2 * N - 1 - q) % N; if (Math.abs(track.curv[i]) > 0.006) { ins = track.curv[i] > 0 ? -1 : 1; td = 0; } else td += 2; if (race.brake[i] > 0.25) bd = 0; else bd += 2; inside[i] = ins; toBrake[i] = bd; turnIn[i] = td; }
   L = { race, left, right, inside, toBrake, turnIn, N }; cache.set(track, L); return L;
 }
+/** The same three lines driven by someone less brave: corner speeds times `corner`, braking at `brake` of what the car could do. */
+export function easedSpeeds(track, corner, brake) {
+  const L = getLines(track), N = track.N, key = `${corner.toFixed(3)}/${brake.toFixed(3)}`; L.eased ||= new Map(); let E = L.eased.get(key); if (E) return E;
+  E = ['race', 'left', 'right'].reduce((o, name) => {
+    const p = L[name], vb = new Float32Array(N), cap = (i) => (p.vc[i] > 104 ? 105 : Math.min(105, p.vc[i] * corner)); for (let i = 0; i < N; i++) vb[i] = cap(i);
+    for (let q = 0; q < 2 * N; q++) { const i = (2 * N - 1 - q) % N, v = vb[(i + 1) % N], e = envelope(v), u = Math.min(1, v * v * Math.abs(p.curv[i]) / Math.max(4, e.lat * corner * corner)); vb[i] = Math.min(cap(i), Math.sqrt(v * v + 2 * Math.max(1.5, ((e.brake - e.drag) * 0.93 * Math.min(1, Math.sqrt(1 - u * u) + 0.06) + track.ty[i] * 9.81) * brake + e.drag * 0.9) * p.ds[i])); }
+    o[name] = vb; return o;
+  }, {});
+  L.eased.set(key, E); return E;
+}
 /** Public racing line: typed arrays of length track.N. brake is 0..1; time is the ideal lap in seconds. */
 export function getRacingLine(track) { const r = getLines(track).race; return { lateral: r.lateral, speed: r.speed, brake: r.brake, curv: r.curv, accel: r.accel, time: r.time }; }

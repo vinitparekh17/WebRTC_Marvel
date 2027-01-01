@@ -28,7 +28,7 @@ export function createWorld(ctx0) {
   const flora = T('flora', () => createFlora(ctx, field, plan, control)), masonry = T('trim', () => createTrim(quality.textures >= 1024 ? 2048 : 1024));
   const town = T('town', () => createTown(ctx, field, plan, flora, masonry)), harbour = T('harbour', () => createHarbour(ctx, field, masonry)), props = T('props', () => createProps(ctx, field, plan, masonry)); for (const [x, z] of harbour.planters) flora.put('oleander', x, z, 0.6, { y: 2.85 }); flora.finish();
   const terrain = T('terrain', () => createTerrain(ctx, field, control, tex)), sea = T('sea', () => createSea(ctx, field, tex));
-  const world = { ready: null, root, field, plan, flora, terrain, log, update(dt, time, views) { sea.update(time); flora.update(dt, time, views); harbour.update(dt, time); props.update(dt, time, views); } };
+  const world = { ready: null, root, field, plan, flora, terrain, log, update(dt, time, views) { sea.update(time); flora.update(dt, time, views); harbour.update(dt, time, views); props.update(dt, time, views); } };
   if (new URLSearchParams(location.search).has('manual')) console.log('[world]', log.join(', '), 'terrain tris', terrain.tris, 'plants', flora.total, 'houses', town.houses, 'tris town/harbour/walls', town.tris, harbour.tris, props.tris);
   window.__world = world; return world;
 }

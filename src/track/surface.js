@@ -39,14 +39,14 @@ void asphalt(vec2 p, vec2 dx, vec2 dy, vec4 nz, vec4 nf, out vec3 c, out vec2 g,
 `;
 
 export function createSurface(ctx, line, tex) {
-  const { scene, track: t, quality } = ctx, N = t.N, L = t.length, CH = 11, sAt = (i) => (i / N) * L;
+  const { scene, track: t, quality } = ctx, N = t.N, L = t.length, CH = 11, sAt = (i) => (i / N) * L, LOW = quality.name === 'low', ST = LOW && N % 2 === 0 ? 2 : 1; // half the rings on low
   const U = { tAsM: { value: tex.asphalt.map }, tAsN: { value: tex.asphalt.nrm }, tNoise: { value: tex.noise }, tGrM: { value: tex.grass.map }, tGrN: { value: tex.grass.nrm }, tGvM: { value: tex.gravel.map }, tGvN: { value: tex.gravel.nrm }, tCoM: { value: tex.concrete.map }, tCoN: { value: tex.concrete.nrm }, uL: { value: L } };
   const main = (i) => (t.z[i] > 312 && Math.abs(t.x[i]) < 420 ? 1 : 0);
   // strip mesher: lats(i) -> lateral offsets, attr(i, lat, j) -> [vec4 A, vec4 B]
   const strip = (lats, attr, mat, name, skip = null, drop = null, into = null) => {
     for (let c = 0; c < CH; c++) {
-      const i0 = Math.round((c * N) / CH), i1 = Math.round(((c + 1) * N) / CH), P = [], Q = [], A = [], B = [], ix = []; let m = 0;
-      for (let i = i0; i <= i1; i++) {
+      const i0 = Math.round((c * N) / CH / ST) * ST, i1 = c === CH - 1 ? N : Math.round(((c + 1) * N) / CH / ST) * ST, P = [], Q = [], A = [], B = [], ix = []; let m = 0;
+      for (let i = i0; i <= i1; i += ST) {
         const k = i % N, s = sAt(k), l = lats(k); m = l.length;
         l.forEach((lat, j) => {
           const e = 0.03, y = t.profile(s, lat), h = Math.hypot(t.tx[k], t.tz[k]); let sl = (t.profile(s, lat + e) - t.profile(s, lat - e)) / (2 * e); const sg = t.ty[k] / h;
@@ -54,7 +54,7 @@ export function createSurface(ctx, line, tex) {
           const [a, b] = attr(k, lat, j, i === N ? L : s); A.push(...a); B.push(...b);
         });
       }
-      for (let i = 0; i < i1 - i0; i++) { if (skip && skip((i0 + i) % N)) continue; for (let j = 0; j < m - 1; j++) { const a = i * m + j, b = a + m; ix.push(a, b, a + 1, a + 1, b, b + 1); } }
+      for (let i = 0; i < (i1 - i0) / ST; i++) { if (skip && skip((i0 + i * ST) % N)) continue; for (let j = 0; j < m - 1; j++) { const a = i * m + j, b = a + m; ix.push(a, b, a + 1, a + 1, b, b + 1); } }
       if (!ix.length) continue;
       // wind so that the faces look up
       let up = 0; for (let q = 0; q < ix.length; q += 3) { const a = ix[q] * 3, b = ix[q + 1] * 3, d = ix[q + 2] * 3; up += (P[b + 2] - P[a + 2]) * (P[d] - P[a]) - (P[b] - P[a]) * (P[d + 2] - P[a + 2]); }
@@ -76,7 +76,7 @@ export function createSurface(ctx, line, tex) {
     float seam = boxf(lat+wob,-sm-0.035,-sm+0.035,fl)+boxf(lat+wob,sm-0.035,sm+0.035,fl); float ds0 = (fract(s/173.0+0.5)-0.5)*173.0; seam += boxf(ds0+wob*2.0,-0.05,0.05,fs); float dj = (fract(s/28.83+0.5)-0.5)*28.83; seam += 0.55*boxf(dj+wob,-0.025,0.025,fs)*step(0.45,h11(floor(s/28.83+0.5)+lane*7.0));
     float seamW = seam*(0.45+0.55*step(0.42,nf.z)); c = mix(c, vec3(0.016), clamp(seamW,0.0,1.0)*0.75); r = mix(r, 0.80, clamp(seamW,0.0,1.0)*0.6);
     // patch repairs: one candidate per 46 m cell
-    float pc = floor(s/46.0), pr = h11(pc+3.7); if(pr > 0.34){ float a0 = 6.0+16.0*h11(pc+9.1), a1 = a0+3.0+16.0*h11(pc+1.3), b0 = mix(-hw+0.5,hw-4.2,h11(pc+5.5)), b1 = b0+1.7+2.2*h11(pc+7.7), u = s-pc*46.0; float inn = boxf(u,a0,a1,fs)*boxf(lat,b0,b1,fl), outl = boxf(u,a0-0.08,a1+0.08,fs)*boxf(lat,b0-0.08,b1+0.08,fl)-inn; c *= mix(1.0, pr>0.82 ? 1.34 : 0.56+0.22*h11(pc+2.2), inn); r = mix(r, 0.84, inn*0.5); c = mix(c, vec3(0.015), clamp(outl,0.0,1.0)*0.8); }
+    float lat2 = lat, pch = 0.0; float pc = floor(s/46.0), pr = h11(pc+3.7); if(pr > 0.34){ float a0 = 6.0+16.0*h11(pc+9.1), a1 = a0+3.0+16.0*h11(pc+1.3), b0 = mix(-hw+0.5,hw-4.2,h11(pc+5.5)), b1 = b0+1.7+2.2*h11(pc+7.7), u = s-pc*46.0; { vec2 wb = (texture2D(tNoise,p*0.21+0.7).xw-0.5)*0.34+(texture2D(tNoise,p*0.9).xy-0.5)*0.16; u += wb.x; lat2 += wb.y*0.8; float cx = min(u-a0,a1-u), cy = min(lat2-b0,b1-lat2), rd = 0.3-min(cx,0.3), re = 0.3-min(cy,0.3); if(cx > 0.0 && cy > 0.0 && rd*rd+re*re > 0.09 && h11(pc+6.1) > 0.45) u = -50.0; } float inn = boxf(u,a0,a1,fs)*boxf(lat2,b0,b1,fl), outl = boxf(u,a0-0.07,a1+0.07,fs)*boxf(lat2,b0-0.07,b1+0.07,fl)-inn; outl *= 0.35+0.65*smoothstep(0.40,0.55,nf.x*0.6+nf.z*0.4); pch = inn*(pr>0.82 ? 0.55 : -0.55); c *= mix(1.0, pr>0.82 ? 1.34 : 0.56+0.22*h11(pc+2.2), inn); r = mix(r, 0.84, inn*0.5); c = mix(c, vec3(0.015), clamp(outl,0.0,1.0)*0.8); }
     // off-line dust and marbles, then rubber laid along the line in two overlapping wheel paths
     float d = lat-off, ad = abs(d); float dust = smoothstep(1.9,4.4,ad)*(0.45+0.55*crn); c = mix(c, c*1.22+vec3(0.016,0.013,0.008), dust*(0.35+0.65*full(nf.x))); 
     float mar = smoothstep(0.66,0.74,texture2D(tNoise,p*1.7).z)*dust*crn*smoothstep(0.09,0.02,fl); c = mix(c, vec3(0.012), mar*0.7);
@@ -94,8 +94,8 @@ export function createSurface(ctx, line, tex) {
         paint += boxf(u,-3.42,-3.27,fs)*boxf(x,-1.0,1.42,fl) + boxf(u,-3.42,-2.0,fs)*boxf(x,1.27,1.42,fl); paint += boxf(u,-3.95,-3.85,fs)*boxf(lat-lc,-0.45,0.45,fl)*0.0; }
       vec2 cw = vec2(fs,fl)/0.5, cp = vec2(sl,lat)/0.5; float chk = 0.5-0.5*sqw(cp.x,cw.x)*sqw(cp.y,cw.y); float zone = boxf(sl,-0.5,0.5,fs)*boxf(al,-1.0,hw-0.27,fl); c = mix(c, vec3(0.018), zone*0.9*worn); paint = max(paint*(1.0-zone), zone*chk); }
     paint = clamp(paint,0.0,1.0); vec3 pc3 = vec3(0.66,0.655,0.63)*(0.86+0.2*nf.x); pc3 = mix(pc3, vec3(0.05), rub*0.62); float pk = paint*mix(0.70,1.0,worn); c = mix(c, pc3, pk); r = mix(r, 0.52, pk); g *= 1.0-0.5*pk;
-    sCol = c; sRough = r; sSpec = mix(0.62*(0.80+0.40*m1), 0.34, rub)*mix(1.0,1.3,pk); sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
-  const RL = 6; /* flat facets each side of the crown */ strip((i) => { const h = t.half[i]; return Array.from({ length: RL + 1 }, (_, j) => lerp(-h, h, j / RL)); }, (i, lat, j, s) => [[s, lat, t.half[i], 0], [line.off[i], line.brake[i], clamp(Math.abs(t.curv[i]) * 80, 0, 1), 0]], road, 'road');
+    sCol = c; sRough = r; { float pol = full(texture2D(tNoise,vec2(lat*0.17+0.3,s*0.0045)).x), grit = full(texture2D(tNoise,p*0.31+0.5).y); sSpec = mix(0.46*(0.50+0.55*m1+0.45*m3)*(0.72+0.56*pol)*(0.80+0.40*grit)*(1.0+pch), 0.26+0.16*pol, rub)*mix(1.0,1.3,pk); r += (0.5-pol)*0.10*(1.0-rub)-(m3-0.5)*0.05; r = mix(r, 0.96, clamp(seamW,0.0,1.0)*0.5); sRough = clamp(r,0.80,1.0)-pk*0.25; sSpec *= 1.0-0.6*clamp(seamW,0.0,1.0); } sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+  const RL = LOW ? 2 : 6; /* flat facets each side of the crown */ strip((i) => { const h = t.half[i]; return Array.from({ length: RL + 1 }, (_, j) => lerp(-h, h, j / RL)); }, (i, lat, j, s) => [[s, lat, t.half[i], 0], [line.off[i], line.brake[i], clamp(Math.abs(t.curv[i]) * 80, 0, 1), 0]], road, 'road');
 
   /* ---- kerbs ---- */
   const kerb = surfaceMaterial('kerb', U, { ...common, fPars: `varying vec4 vA; varying vec4 vB; ${ASPHALT} uniform sampler2D tCoM, tCoN; uniform vec3 uKa, uKb;`, body: /* glsl */`{ ${PRE}
@@ -108,10 +108,10 @@ export function createSurface(ctx, line, tex) {
     float dirt = clamp(groove*0.34*prof*rf + smoothstep(0.86,1.0,u)*0.7 + joint*0.8 + smoothstep(0.05,0.0,u)*0.6,0.0,1.0); col = mix(col, vec3(0.055,0.045,0.033), dirt*0.72); col *= 0.86+0.28*nz.x;
     sCol = col*mix(1.0,cn.b,0.6); sRough = mix(0.58,0.86,clamp(chip+dirt+rub*0.4,0.0,1.0)); sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
   Object.assign(U, { uKa: { value: new THREE.Color(VERMILION) }, uKb: { value: new THREE.Color(IVORY).multiplyScalar(0.82) } });
-  const KE = [0, 0.05, 0.14, 0.26, 0.4, 0.55, 0.7, 0.83, 0.93, 1], prox = (i, sd) => clamp(Math.exp(-(t.half[i] - 1 - sd * line.off[i]) / 1.3), 0, 1);
+  const KE = LOW ? [0, 0.14, 0.4, 0.7, 0.93, 1] : [0, 0.07, 0.2, 0.36, 0.54, 0.72, 0.9, 1], prox = (i, sd) => clamp(Math.exp(-(t.half[i] - 1 - sd * line.off[i]) / 1.3), 0, 1);
   const kg = [], vg = [];
   for (const sd of [-1, 1]) { const K = sd > 0 ? t.kerbR : t.kerbL, kq = (i) => (K[i] > 0.2 ? K[i] : 0);
-    strip((i) => KE.map((u) => sd * (t.half[i] + u * kq(i))), (i, lat, j, s) => [[s, KE[j] * kq(i), kq(i), sd], [t.tx[i], t.tz[i], prox(i, sd), 0]], kerb, 'kerb', (i) => kq(i) === 0 && kq((i + 1) % N) === 0, null, kg);
+    strip((i) => KE.map((u) => sd * (t.half[i] + u * kq(i))), (i, lat, j, s) => [[s, KE[j] * kq(i), kq(i), sd], [t.tx[i], t.tz[i], prox(i, sd), 0]], kerb, 'kerb', (i) => kq(i) === 0 && kq((i + ST) % N) === 0, null, kg);
   }
   flush(kg, kerb, 'kerb');
 
@@ -121,12 +121,12 @@ export function createSurface(ctx, line, tex) {
     vec4 nm = texture2D(tNoise,p*0.45); float rag = (nf.x-0.5)*1.1+(nm.x-0.5)*0.55;
     // grass
     vec4 m,n; stoch(tGrM,tGrN,p,dx,dy,1.7,nf.y,m,n); vec3 c = m.rgb; float h = m.a; vec2 g = n.xy*0.40; c *= mix(0.62,1.30,smoothstep(0.25,0.85,h))*(0.80+0.40*full(nf.y)); float r = n.a, ao = mix(0.45,1.0,n.b);
-    float dry = smoothstep(0.42,0.68,nz.x*0.62+nf.w*0.38); c = mix(c, c*vec3(1.55,1.12,0.95)+vec3(0.012,0.007,0.0), dry*0.75); c *= 0.80+0.42*nz.w; float mow = sqw(q/1.7,fe/1.7); c *= 1.0+0.055*mow*(1.0-run);
+    float dry = smoothstep(0.42,0.68,nz.x*0.62+nf.w*0.38); c = mix(c, c*vec3(1.55,1.12,0.95)+vec3(0.012,0.007,0.0), dry*0.75); c *= 0.80+0.42*nz.w; float mow = sqw(q/1.7,fe/1.7); c *= 1.0+0.055*mow*(1.0-run); { float cl = nf.y*0.45+nm.y*0.55, c1 = smoothstep(0.34,0.60,cl), c2 = full(texture2D(tNoise,p*0.21).y), fa = smoothstep(0.30,0.02,fe); c *= mix(1.0,mix(0.46,1.10,c1),0.55+0.35*fa)*(0.84+0.32*c2); h *= mix(0.75,1.12,c1); vec4 s1 = texture2D(tGrM,p*1.31+nf.xy*0.3), s2 = texture2D(tGrN,p*1.31+nf.xy*0.3); float sl = dot(s1.rgb*s1.rgb,vec3(0.4,0.5,0.1)); c *= mix(1.0,clamp(sl*17.0,0.35,1.9),0.55*fa); g += (s2.xy-0.5)*1.5*fa; }
     // worn soil where cars drop a wheel, along edges and at the wall foot
     vec3 soil = mix(vec3(0.085,0.062,0.040),vec3(0.165,0.128,0.088),nf.x)*(0.65+0.7*nm.x); float bare = smoothstep(1.25,-0.10,q-0.98*hasK+rag*1.3-1.7*pr) ; bare = max(bare, smoothstep(0.35,-0.1,wd+rag*0.5)*0.8); bare = max(bare, smoothstep(0.74,0.86,nf.w*0.6+nm.y*0.45)*0.6); bare *= smoothstep(0.75,0.25,h-0.35*(1.0-bare)); c = mix(c,soil,clamp(bare,0.0,1.0)); ao = mix(ao,1.0,bare*0.6);
     // gravel
-    float gd = min(min(q-4.0, wd-2.0), (gw-1.0)*2.2)+rag*0.28; float gm = smoothstep(-0.10,0.16,gd);
-    if(gd > -1.6 && gw > 0.3){ vec4 gm1,gn1; stoch(tGvM,tGvN,p,dx,dy,1.5,nf.y,gm1,gn1); float rake = texture2D(tNoise,vec2(e*0.11,s*0.004)).y; float dex = dFdx(e), dey = dFdy(e), dt2 = dx.x*dy.y-dx.y*dy.x; vec2 ge = vec2(dex*dy.y-dey*dx.y, dey*dx.x-dex*dy.x)/(abs(dt2) < 1e-9 ? 1e-9 : dt2); float fph = e*13.0+(nm.x-0.5)*2.5+(nf.y-0.5)*3.0, ff = 1.0-smoothstep(0.08,0.24,fe); float fur = sin(fph)*ff*smoothstep(0.35,0.6,nf.w+0.12); vec3 gc = gm1.rgb*(1.0+0.16*fur)*(0.86+0.28*nm.w)*(0.80+0.34*nz.x)*(0.90+0.22*rake)*mix(0.55,1.0,gn1.b); float k = clamp(smoothstep(0.35,0.65,gm+(gm1.a-0.35)*0.6*(1.0-gm)),0.0,1.0); k = max(k, smoothstep(0.42,0.52,gm1.a)*step(texture2D(tNoise,p*1.31).z*0.8+0.28,1.0+gd*0.62)); gn1.xy -= ge*cos(fph)*ff*0.15*smoothstep(0.35,0.6,nf.w+0.12); gn1.xy += (vec2(nm.x,nm.y)-0.5)*0.5; c = mix(c,gc,k); g = mix(g,gn1.xy*0.72,k); r = mix(r,0.88,k); ao = mix(ao,1.0,k); }
+    float gd = min(min(q-4.0, wd-2.0), (gw-1.0)*2.2)+(nf.x-0.5)*1.5+(nm.x-0.5)*0.9+(texture2D(tNoise,p*1.9).x-0.5)*0.35; float gm = smoothstep(-0.10,0.16,gd);
+    if(gd > -1.6 && gw > 0.3){ vec4 gm1,gn1; stoch(tGvM,tGvN,p,dx,dy,1.5,nf.y,gm1,gn1); float rake = texture2D(tNoise,vec2(e*0.11,s*0.004)).y; float dex = dFdx(e), dey = dFdy(e), dt2 = dx.x*dy.y-dx.y*dy.x; vec2 ge = vec2(dex*dy.y-dey*dx.y, dey*dx.x-dex*dy.x)/(abs(dt2) < 1e-9 ? 1e-9 : dt2); float fph = e*13.0+(nm.x-0.5)*2.5+(nf.y-0.5)*3.0, ff = 1.0-smoothstep(0.08,0.24,fe); float fur = sin(fph)*ff*smoothstep(0.35,0.6,nf.w+0.12); vec3 gc = gm1.rgb*(1.0+0.16*fur)*(0.86+0.28*nm.w)*(0.80+0.34*nz.x)*(0.90+0.22*rake)*mix(0.55,1.0,gn1.b); float k = clamp(smoothstep(0.35,0.65,gm+(gm1.a-0.35)*0.6*(1.0-gm)),0.0,1.0); k = max(k, smoothstep(0.42,0.52,gm1.a)*step(texture2D(tNoise,p*1.31).z*0.9+0.22,1.0+gd*0.42)); gn1.xy -= ge*cos(fph)*ff*0.15*smoothstep(0.35,0.6,nf.w+0.12); gn1.xy += (vec2(nm.x,nm.y)-0.5)*0.5; c = mix(c,gc,k); g = mix(g,gn1.xy*0.72,k); r = mix(r,0.88,k); ao = mix(ao,1.0,k); }
     // painted synthetic strip behind the kerbs
     float str = hasK*boxf(q+(nm.x-0.5)*0.02,0.03,0.95,fe)*smoothstep(0.2,1.2,kw); 
     // paved run-off beside the main straight

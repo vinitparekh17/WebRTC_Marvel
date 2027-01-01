@@ -2,23 +2,27 @@
 // Three precomputed lines (race, left corridor, right corridor) keep two cars apart through a corner:
 // w = -1..0..+1 blends between them, and lateral bounds derived from neighbours keep a car's width of room.
 import { P } from '../physics/params.js';
-import { getLines, getRacingLine } from './line.js';
+import { getLines, getRacingLine, easedSpeeds } from './line.js';
 export { getRacingLine };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
 const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const WAVE = 0.02; // how much a driver's effort swings through a race
 const SEP0 = 2.45; // centre to centre room given to a car alongside
+/** What difficulty 0..1 means at the wheel: corner speed, share of the car's braking used, and throttle opening. Same car, same grip, same power. */
+const ease = (d) => { const q = 1 - clamp(d, 0, 1); return { corner: 1 - 0.2 * q - 0.045 * q * q, brake: 1 - 0.42 * q - 0.18 * q * q, throttle: 1 - 0.2 * q - 0.1 * q * q }; };
 
 export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (Math.random() * 1e9) | 0 }) {
-  const L = getLines(track), N = track.N, len = track.length, rnd = mulberry(seed ^ (driver.number * 7919)), out = { steer: 0, throttle: 0, brake: 0, gearUp: false, gearDown: false, drs: false, boost: false, steerAngle: 0 };
-  const skill = driver.skill ?? 0.93, aggr = driver.aggression ?? 0.6, form = (rnd() - 0.5) * 0.008; // some days are better than others
-  const pace = 1.0 - (1 - difficulty) * 0.15 - (1 - skill) * 0.3 + form;
+  const L = getLines(track), N = track.N, len = track.length, rnd = mulberry(seed ^ (driver.number * 7919)), out = { steer: 0, throttle: 0, brake: 0, gearUp: false, gearDown: false, drs: false, boost: false, steerAngle: 0, reverse: false, reset: false };
+  const skill = driver.skill ?? 0.93, aggr = driver.aggression ?? 0.6, form = (rnd() - 0.5) * 0.016; // some days are better than others
+  const Q = ease(Math.round(difficulty * 40) / 40), E = easedSpeeds(track, Q.corner, Q.brake), own = 1 - (1 - skill) * 0.3 + form, pace = Q.corner * own;
   const reaction = 0.17 + rnd() * 0.12 + (1 - skill) * 0.6 + (1 - difficulty) * 0.15;
   const ai = {
-    w: 0, wT: 0, shift: 0, lastClock: -1, tick: (rnd() * 6) | 0, target: null, side: 0, attackT: 0, defended: false, defendT: 0, state: 'race', lo: -99, hi: 99, vCap: 999, wob: 0, wobT: 0, noise: 0, mistake: 0, mistakeKind: 0, nextMistake: 15 + rnd() * 60, startT: 0, followT: 0, pace, blocked: 0, yieldT: 0, wideT: 0,
+    w: 0, wT: 0, shift: 0, lastClock: -1, tick: (rnd() * 6) | 0, target: null, side: 0, attackT: 0, defended: false, defendT: 0, state: 'race', lo: -99, hi: 99, vCap: 999, wob: 0, wobT: 0, noise: 0, mistake: 0, mistakeKind: 0, nextMistake: 15 + rnd() * 60, startT: 0, followT: 0, pace, yieldT: 0, by: null, byY: 0, byLo: -99, byHi: 99, wave: rnd() - 0.5, waveT: 12 + rnd() * 30, push: 0, jamT: 0, jamN: 0, revT: 0, lostT: 0, gapF: 99, gapB: 99, band: 1,
   };
   const at = (arr, i, f) => arr[i] + (arr[(i + 1) % N] - arr[i]) * f;
   const angAt = (arr, i, f) => { const a = arr[i]; return a + wrap(arr[(i + 1) % N] - a) * f; };
   const lineAt = (arrName, i, f, w) => { const r = at(L.race[arrName], i, f); if (!w) return r; const o = at((w < 0 ? L.left : L.right)[arrName], i, f); return r + (o - r) * Math.abs(w); };
+  const vbAt = (i, f, w) => { const r = at(E.race, i, f); return w ? r + (at(w < 0 ? E.left : E.right, i, f) - r) * Math.abs(w) : r; };
   const gapTo = (o) => { let d = o.s - car.s; if (d > len / 2) d -= len; else if (d < -len / 2) d += len; return d; };
   const half = len / N;
 
@@ -26,6 +30,40 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
   function laneClear(cars, y, dMax, ignore) {
     for (const o of cars) { if (o === car || o === ignore) continue; const d = gapTo(o); if (d < -9 - Math.max(0, o.speed - car.speed) * 0.7 || d > dMax) continue; if (Math.abs(o.lateral - y) < 2.3 && !(d > 7 && o.speed > car.speed + 1)) return false; }
     return true;
+  }
+
+  /** Stopped or crawling where cars should be racing: something to drive around, not to follow. */
+  const isObstacle = (o, race) => !o.hold && !(race && race.phase === 'grid') && (race && race.time < 3.5 ? race.time > 0.75 && o.speed < 1 && car.speed > 1.5 || race.time > 1.5 && o.speed < 2 : o.speed < Math.max(7, L.race.speed[o.trackIndex] * 0.3));
+  const girth = (o) => 0.98 * Math.abs(Math.cos(o.headingError)) + 2.72 * Math.abs(Math.sin(o.headingError)); // half the width it blocks
+  const obs = [];
+  /** Find the gap past stopped cars, hold it, and only slow as much as the sidestep needs. */
+  function bypass(cars, v, i) {
+    let first = null; for (const q of obs) if (q.d > -6.4 && (!first || q.d < first.d)) first = q;
+    if (!first) { ai.by = null; return; }
+    const k = (i + Math.round(Math.max(0, first.d) / half) + N) % N, reach = (m) => obs.filter((q) => q.d > -6.4 && q.d < first.d + m), edge = track.half[k] - 0.9, wide = Math.min(edge + 1.6, Math.min(track.wallL[k], track.wallR[k]) - 1.5), y0 = lineAt('lateral', k, 0, 0);
+    let near = reach(13 + v * 1.1); const gapIn = (w) => near.some((q) => [q.y - q.sep, q.y + q.sep].some((y) => Math.abs(y) < w && free(y)));
+    const free = (y) => near.every((q) => Math.abs(y - q.y) >= q.sep - 0.01);
+    let best = null, bc = 1e9; const grass = Math.min(track.half[k] + 5, Math.min(track.wallL[k], track.wallR[k]) - 1.6);
+    if (!free(y0) && !gapIn(wide)) near = reach(13); // no single lane past everyone: take them one at a time
+    // cars already moving beside us, or about to be, own their lane: we slot in behind them
+    let lo = -99, hi = 99; for (const o of cars) { if (o === car || o.ghost > 0 || obs.some((q) => q.o === o)) continue; const d = gapTo(o); if (d < 6.5 && d > -6.5 - clamp(o.speed - v, 0, 12) * 0.9) { if (o.lateral > car.lateral) hi = Math.min(hi, Math.max(car.lateral - 0.3, o.lateral - 2.5)); else lo = Math.max(lo, Math.min(car.lateral + 0.3, o.lateral + 2.5)); } }
+    ai.byLo = lo; ai.byHi = hi;
+    for (let n = -2; n < near.length * 2; n++) {
+      const y = n < 0 ? clamp(n < -1 ? car.lateral : y0, -edge, edge) : near[n >> 1].y + (n & 1 ? 1 : -1) * near[n >> 1].sep; if (Math.abs(y) > grass || !free(y)) continue;
+      let c = Math.abs(y - car.lateral) + Math.abs(y - y0) * 0.25 + (Math.abs(y) > edge ? 2 : 0) + (Math.abs(y) > wide ? 12 : 0) - (ai.by && (y - first.y) * (ai.byY - first.y) > 0 ? 1.5 : 0);
+      if (y > hi + 0.2 || y < lo - 0.2) c += 4;
+      for (const q of near) if (q.d < 12 && (q.y - car.lateral) * (q.y - y) < 0) c += 5; // the far side of a car that is right in front
+      if (c < bc) { bc = c; best = y; }
+    }
+    if (best === null) best = car.lateral >= first.y ? edge : -edge;
+    ai.by = first.o; ai.byY = best; for (const q of near) if (q.y <= best) ai.lo = Math.max(ai.lo, Math.min(q.y + q.sep, best)); else ai.hi = Math.min(ai.hi, Math.max(q.y - q.sep, best));
+    for (const q of obs) { // arrive only when the sidestep is done; a speed we could still stop from is always fine
+      const room = q.d - 5.7, lean = clamp(-Math.sign(best - q.y) * Math.tan(clamp(car.headingError, -0.7, 0.7)) * (room + 0.8), -0.3, 1.2); // ground the nose will still gain on the way there
+      const now = q.sep - 0.5 - Math.sign(best - q.y) * (car.lateral - q.y) - lean, then = q.sep - 0.45 - Math.abs(q.y - best); if (q.d < 0 || (now <= 0 && then <= 0)) continue;
+      const vo = Math.max(0, q.o.forwardSpeed - 1), side = Math.max(0, now + 0.3), wait = best > hi + 0.2 || best < lo - 0.2;
+      const stop = Math.sqrt(vo * vo + 2 * 13 * Math.max(0, room - 2)), go = then > 0 || wait ? 0 : vo + room / (side / (1 + Math.min(4, v * 0.07)) + 0.3);
+      ai.vCap = Math.min(ai.vCap, room < 0.9 && now > 0.15 ? Math.min(vo, 2) : Math.max(2.6, go, stop)); if (now > 0) ai.gapF = Math.min(ai.gapF, room);
+    }
   }
 
   const isSlow = (o) => o.speed < L.race.speed[o.trackIndex] * 0.55 && !(o.hold);
@@ -36,8 +74,12 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     const myPath = (d) => { const k = (i + Math.round(d / half) + N) % N; return lineAt('lateral', k, 0, ai.w) + ai.shift; };
     // turning cars are effectively wider: tails and noses swing out
     const kNear = Math.max(Math.abs(track.curv[i]), Math.abs(track.curv[(i + 6) % N])), SEP = SEP0 + Math.min(1, kNear / 0.03) * 0.75, tight = corner || turn < v * 0.5;
+    obs.length = 0; ai.gapF = ai.gapB = 99;
     for (const o of cars) {
-      if (o === car || o.ghost > 0) continue; let d = gapTo(o); if (d > 160 || d < -60) continue;
+      if (o === car || o.ghost > 0) continue; let d = gapTo(o); if (d > 30 + v * 2.2 && d > 160 || d < -60) continue;
+      if (d < 0 && Math.abs(o.lateral - car.lateral) < 1.9) ai.gapB = Math.min(ai.gapB, -d - 5.6);
+      if (isObstacle(o, race)) { if (d > -7) obs.push({ o, d, y: o.lateral + clamp(o.lateralSpeed, -2, 2) * 0.6, sep: girth(o) + 1.6 }); if (ai.target === o) ai.target = null; continue; }
+      if (d > 160) continue;
       if (kNear > 0.004 && Math.abs(d) < 25) d *= clamp(1 + track.curv[i] * (o.lateral + car.lateral) * 0.5, 0.6, 1.3); // arc length shrinks on the inside of a bend
       const dl = o.lateral - car.lateral;
       if (Math.abs(d) < 6.3 && Math.abs(dl) < 8.5) { // alongside: leave a car's width
@@ -62,8 +104,9 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
           // a car driving normally brakes and turns where we will: keep a time gap to it rather than fearing its lower speed
           const oi = o.trackIndex, dRace = o.lateral - L.race.lateral[oi], blend = clamp((Math.abs(dRace) - 0.5) / 2.5, 0, 1), side = (dRace < 0 ? L.left : L.right).speed, me = (i + Math.round(v * 0.08 / half)) % N; // a car off the racing line will be slower at the apex
           const his = L.race.speed[oi] + Math.min(0, side[oi] - L.race.speed[oi]) * blend, mine = L.race.speed[me] + Math.min(0, side[me] - L.race.speed[me]) * blend;
-          const ratio = o.speed / his, tau = (gap - 0.5) / Math.max(8, v), normal = ratio > 0.8 && !cool && tau > 0.11 ? mine * Math.min(1.0, ratio) * (1 + clamp((tau - (o.isPlayer ? 0.24 : lap1 ? 0.24 : 0.19)) * 0.9, -0.3, 0.07)) : 0;
-          ai.vCap = Math.min(ai.vCap, Math.max(brakeSafe, chase, normal));
+          const ratio = o.speed / his, tau = (gap - 0.5) / Math.max(8, v), normal = ratio > 0.8 && !cool && tau > 0.11 ? mine * Math.min(1.0, ratio) * (1 + clamp((tau - (o.isPlayer ? 0.24 : lap1 ? 0.24 : 0.17)) * 0.9, -0.3, 0.08)) : 0;
+          const reach = Math.sqrt(os * os + 2 * (9 + 0.21 * v) * (turn < v * 0.6 ? 0.82 : 1) * Math.max(0, gap - (ai.target === o ? 0.2 : 0.5))); // whatever else, never a speed that full braking could not undo
+          ai.vCap = Math.min(ai.vCap, Math.max(brakeSafe, Math.min(reach, Math.max(chase, normal))));
         }
         if (d < dA && (ol < 3.2 || dOther < 3)) { dA = d; ahead = o; }
       } else if (-d < dB) { dB = -d; behind = o; }
@@ -81,7 +124,7 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
       const shut = d > 5.8 && Math.abs(o.lateral - (ai.side < 0 ? L.left : L.right).lateral[(i + Math.round(d / half)) % N]) < 2.2 && Math.abs(o.lateral - car.lateral) < 2.4; // the door closed
       if (shut && !ai.swapped && turn > v * 1.4 && laneClear(cars, (ai.side > 0 ? L.left : L.right).lateral[i], d + 8, o)) { ai.side = -ai.side; ai.swapped = true; } // go the other way round
       else if (shut && turn < v * 1.2) ai.attackT = 99;
-      if (done || lost || late || stale || crowd || cool) { ai.why = done ? 'done' : lost ? 'lost' : late ? 'late' : 'stale'; ai.target = null; ai.side = 0; ai.attackWait = done ? 0.3 : 1.2 + rnd(); attack = false; }
+      if (done || lost || late || stale || crowd || cool) { ai.why = done ? 'done' : lost ? 'lost' : late ? 'late' : crowd ? 'crowd' : ai.attackT >= 99 ? 'shut' : 'stale'; ai.target = null; ai.side = 0; ai.attackWait = done ? 0.3 : 1.2 + rnd(); attack = false; }
     }
     ai.attackWait = Math.max(0, (ai.attackWait || 0) - dt);
     if (!ai.target && ahead && !cool && ai.attackWait <= 0 && !(lap1 && race.time < 5)) {
@@ -115,9 +158,22 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     // squeezed for room: the one further back gives way
     const lane = track.half[i] - 0.9; if ((ai.lo > lane || ai.hi < -lane || ai.lo > ai.hi) && dSide > -1.5) { ai.yieldT = 0.5; }
     if (ai.yieldT > 0) { ai.yieldT -= dt; const o = sideR || sideL; if (o) ai.vCap = Math.min(ai.vCap, o.speed - 2.5); }
-    if (!nose) ai.vCap = Math.max(ai.vCap, 8); // never talk each other to a standstill
+    if (!nose || car.speed < 3) ai.vCap = Math.max(ai.vCap, nose ? 2.5 : 8); // never talk each other to a standstill
+    if (obs.length) bypass(cars, v, i); else ai.by = null;
+    pacing(cars, race);
     ai.attack = attack || (ahead && dA < 45); ai.defend = defend || dB < 22; ai.lap1 = lap1; ai.side2 = !!(sideL || sideR);
     ai.state = cool ? 'cooldown' : ai.target ? 'attack' : defend ? 'defend' : sideL || sideR ? 'sideBySide' : ai.followT > 0.5 ? 'follow' : 'race';
+  }
+
+  /** Below difficulty 0.5 only, and only through how hard the driver tries: cars clear of the nearest human ease off by up to 4 %, cars well behind push up to 2 % more.
+   *  It fades to nothing at 0.5, never touches grip or power, and no driver exceeds the pace of a difficulty 0.5 driver. */
+  function pacing(cars, race) {
+    const amount = clamp(1 - difficulty / 0.5, 0, 1); let to = 1;
+    if (amount && race && race.phase === 'racing' && race.time > 15 && !car.isPlayer) {
+      let near = 1e9; for (const o of cars) if (o.isPlayer && !o.finished) { const g = ((car.progress || 0) - (o.progress || 0)) / 50; if (Math.abs(g) < Math.abs(near)) near = g; }
+      if (near < 1e8) to = 1 - amount * (near > 0 ? 0.04 * clamp((near - 1.5) / 6, 0, 1) : -0.02 * clamp((-near - 2) / 6, 0, 1));
+    }
+    ai.band += clamp(to - ai.band, -0.001, 0.001);
   }
 
   function update(dt, cars, race) {
@@ -148,17 +204,20 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     const u = clamp((kc * v * v) / cap, -0.985, 0.985), al = Math.sign(u) * Math.tan(Math.asin(Math.abs(u)) / P.C) / P.B * P.aPk[0];
     let delta = v > 6 ? clamp(car.betaF, -0.3, 0.3) + al : clamp(Math.atan(3.5 * kc) + th * 0.6, -0.36, 0.36); if (v > 4 && v < 9) { const q = (v - 4) / 5; delta = delta * q + (1 - q) * clamp(Math.atan(3.5 * kc) + th * 0.3, -0.36, 0.36); }
     // ---- speed
-    let pf = ai.pace * (1 + ai.noise * 0.004) * (car.finished ? 0.62 : 1); if (ai.lap1) pf *= 0.955; if (ai.mistake > 0 && ai.mistakeKind === 1) pf *= 1 + 0.035 * (1.4 - skill); if (ai.side2) pf *= 0.985; else if (ai.target && L.turnIn[i0] > 0) pf *= 1.024 + aggr * 0.016;
+    // a race is run in waves: push for a while, then look after the tyres. Two cars out of step is what makes a fight
+    ai.waveT -= dt; if (ai.waveT <= 0) { ai.wave = ai.wave > 0 ? -(0.3 + rnd() * 0.7) : 0.3 + rnd() * 0.7; ai.waveT = 18 + rnd() * 34; } ai.push += (ai.wave - ai.push) * dt * 0.5;
+    let pf = own * (1 + WAVE * ai.push) * ai.band * (1 + ai.noise * 0.004) * (car.finished ? 0.62 : 1); if (ai.lap1) pf *= 0.955; if (ai.mistake > 0 && ai.mistakeKind === 1) pf *= 1 + 0.035 * (1.4 - skill); if (ai.side2) pf *= 0.985; else if (ai.target && L.turnIn[i0] > 0) pf *= 1.024 + aggr * 0.016;
     if (race && race.yellow && race.yellowNear && race.yellowNear(car)) pf *= 0.93;
     const wear = 1 - 0.045 * car.tyreWear - Math.min(0.05, Math.abs(car.tyreTemp - 98) * 0.0006) - 0.05 * car.damage; pf *= wear;
-    pf *= 1 - 0.022 * car.dirtyAir - clamp(Math.abs(e) - 0.8, 0, 2) * 0.03;
-    const vLim = lineAt('vb', i, f, ai.w) * pf, vNext = lineAt('vb', (i + Math.round(v * 0.1 / half)) % N, f, ai.w) * pf; let vT = Math.min(vLim, ai.vCap);
+    pf *= 1 - 0.012 * car.dirtyAir - clamp(Math.abs(e) - 0.8, 0, 2) * 0.03;
+    if (ai.by) pf *= 0.95;
+    const vLim = vbAt(i, f, ai.w) * pf, vNext = vbAt((i + Math.round(v * 0.1 / half)) % N, f, ai.w) * pf; let vT = Math.min(vLim, ai.vCap);
     const lateBrake = ai.mistake > 0 && ai.mistakeKind === 2 ? 1.012 : 1; vT *= lateBrake;
     if (car.finished) vT = Math.min(vT, 62);
     let thr = 0, brk = 0; const dv = vT - v, slope = clamp((vLim - vNext) / 0.1, 0, 60);
     const zone = slope > 8 || (ai.braking && slope > 3); if (zone ? dv < (ai.braking ? 1.4 : 0.2) : dv < -0.6) { const dragA = 2 + P.drag * v * v / P.mass, need = Math.min(slope, vT < vLim - 0.5 ? 0 : 60) + clamp(-dv, -1.4, 9) * 7 - dragA; brk = clamp(need / 48 * (1 + 12 / Math.max(12, v)) * 1.05, 0, 1); if (brk < 0.03) brk = 0; ai.braking = zone; } else ai.braking = false;
     if (!brk && !ai.braking) thr = dv > 1.2 ? 1 : clamp(0.32 + dv * 0.55 + v * v * 0.00006, 0, 1);
-    if (difficulty < 0.6 && thr > 0.92) thr = 0.92 + difficulty * 0.13;
+    if (thr > Q.throttle) thr = Q.throttle + (1 - Q.throttle) * clamp((v - 45) / 25, 0, 1); // timid on the way out, flat out once it is straight
     // on the grass or sliding: be gentle
     if (car.wheelsOff > 1 && v > 15) { thr = Math.min(thr, 0.55); if (track.half[i0] < Math.abs(car.lateral) - 1) brk = Math.min(brk, 0.35); }
     if (Math.abs(car.betaR) > 0.2 && v > 8) { thr *= 0.35; }
@@ -167,9 +226,25 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     if (Math.abs(he) > 1.0 && v < 16) { delta = clamp(-he, -1, 1) * 0.4; thr = v < 7 ? 0.5 : 0.1; brk = car.forwardSpeed < -1 ? 0.6 : 0; }
     else if (Math.abs(he) > 1.2) { thr = 0; brk = 0.7; }
     if (racing && race) { ai.startT += dt; if (race.time !== undefined && race.phase === 'racing' && race.time < reaction && v < 1) { thr = 0; brk = 1; } }
+    // ---- threading past a stopped car at walking pace, and backing off when there is no room to turn
+    const live = racing && (!race || race.time === undefined || race.time > reaction + 0.7) && !car.finished; out.reverse = false; out.reset = false;
+    if (ai.by && v < 12 && Math.abs(he) < 1.2) {
+      const by = clamp(ai.byY, Math.min(ai.byLo, ai.byHi), Math.max(ai.byLo, ai.byHi)), y = by + Math.sign(by - car.lateral) * Math.min(0.5, Math.abs(by - car.lateral)), ld = clamp(Math.min(6 + v * 0.35, ai.gapF + 2), 3.6, 11), p = track.point(s + ld, y), a = wrap(Math.atan2(p.x - car.pos.x, p.z - car.pos.z) - car.yaw), d2 = clamp(Math.atan(7 * Math.sin(a) / ld) * 1.25, -0.4, 0.4), q = clamp((v - 8) / 4, 0, 1); delta = d2 + (delta - d2) * q;
+      if (v < 9 && !brk) thr = Math.min(thr, 0.7);
+    }
+    if (live) {
+      ai.lostT = v < 3 ? ai.lostT + dt : Math.max(0, ai.lostT - dt * 3); if (v > 9) ai.jamN = 0;
+      if (ai.revT <= 0) { ai.jamT = v < 1.3 ? ai.jamT + dt : 0; if (ai.jamT > (ai.gapF < 2 ? 0.25 : 0.8) && ai.gapB > 1) { ai.revT = 1.5 + Math.min(1.5, ai.jamN * 0.5); ai.jamT = 0; ai.jamN++; } }
+      if (ai.revT > 0) {
+        ai.revT -= dt; const aim = ai.by ? clamp((car.lateral - ai.byY) * 0.35, -0.6, 0.6) : 0, turned = Math.abs(wrap(he - aim)) < 0.12;
+        if (ai.gapB < 0.8 || (ai.by && ai.gapF > (turned ? 4 : 6.5) + Math.min(ai.jamN - 1, 3) * 2)) ai.revT = 0;
+        out.reverse = true; thr = 0; brk = car.forwardSpeed > -5 ? 1 : 0; delta = clamp(wrap(he - aim) * 1.4, -0.4, 0.4);
+      }
+      if (ai.lostT > 8) out.reset = true; // out of ideas: ask the marshals, like anyone else
+    } else { ai.jamT = ai.revT = ai.lostT = 0; }
     // ---- energy and drag reduction
     const straight = L.toBrake[i0];
-    if (!ai.boosting) ai.boosting = !car.finished && straight > 130 && v > 36 && !brk && car.ers > (ai.target ? 0.1 : ai.attack ? 0.4 : ai.defend ? 0.5 - aggr * 0.25 : 0.8) && (straight > 260 || ai.target || car.ers > 0.92);
+    if (!ai.boosting) ai.boosting = !car.finished && straight > 130 && v > 36 && !brk && car.ers > (ai.target ? 0.1 : ai.attack ? 0.4 : ai.defend ? 0.72 - aggr * 0.2 : 0.8) && (straight > 260 || ai.target || car.ers > 0.92);
     else if (straight < 40 || brk || car.ers < 0.03 || (!ai.target && car.ers < 0.3)) ai.boosting = false;
     out.boost = ai.boosting; out.drs = car.drsAvailable && !brk && straight > 30 && !car.finished;
     out.steerAngle = delta; out.steer = clamp(-(al * 6 + 3.5 * kLine * 2), -1, 1); out.throttle = thr; out.brake = brk;

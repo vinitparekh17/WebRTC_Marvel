@@ -4,9 +4,10 @@ import { P } from '../physics/params.js';
 import { getLines } from '../ai/line.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
 
+const CAUTIOUS = 0.86, TRUSTED = 0.95;
 /** One per player. lane: -1 left corridor, 0 racing line, 1 right corridor. */
 export function createPilot() {
-  const pilot = { lane: 0, w: 0, eI: 0, shift: 0, car: null, autoThrottle, easy, setLane(d) { pilot.lane = clamp(pilot.lane + d, -1, 1); }, reset() { pilot.lane = pilot.w = pilot.eI = pilot.shift = 0; } };
+  const pilot = { lane: 0, trust: 0, brk: 0, w: 0, eI: 0, shift: 0, car: null, autoThrottle, easy, brakeHelp, setLane(d) { pilot.lane = clamp(pilot.lane + d, -1, 1); }, reset() { pilot.lane = pilot.w = pilot.eI = pilot.shift = 0; } };
   const setup = (car) => { if (pilot.car !== car) { pilot.reset(); pilot.car = car; } };
 
   /** Throttle 0..1. With `lift` it eases off where the corner ahead needs it; without, it is simply held open. */
@@ -14,6 +15,16 @@ export function createPilot() {
     if (!lift) return 1; const L = getLines(track), v = car.speed, N = track.N, i = car.trackIndex; if (Math.abs(car.headingError) > 1.2) return 0.35;
     let d = 99; for (let k = 2; k <= 6 + v * 0.22; k += 3) d = Math.min(d, L.race.vb[(i + k) % N] * 0.94 - v); // looks about half a second ahead
     let t = d > 3 ? 1 : clamp(0.25 + d * 0.25, 0, 1); if (car.wheelsOff > 1) t = Math.min(t, 0.6); return t;
+  }
+  /** Brakes enough to make the corner ahead, from wherever the car is, and never helps the throttle past that speed.
+   *  It is cautious by choice. A player who brakes for a corner is trusted with more speed through it, so braking yourself is quicker. */
+  function brakeHelp(car, track, o, dt) {
+    const L = getLines(track), N = track.N, v = car.speed, i = car.trackIndex; let free = true; for (let n = 1; n <= 3 + v * 0.07; n++) free &&= v < L.race.vb[(i + n) % N] * CAUTIOUS - 1; // trust lasts until the corner is over
+    pilot.trust = o.brake > 0.3 && v > 15 ? 1.2 : free ? Math.max(0, pilot.trust - dt) : pilot.trust;
+    if (v < 12 || car.gear < 0 || Math.abs(car.headingError) > 1.2) { pilot.brk = 0; return; }
+    const k = (pilot.trust > 0 ? TRUSTED : CAUTIOUS) * (1 - 0.05 * (car.damage || 0)) * (car.wheelsOff > 1 ? 0.9 : 1), r = (n) => L.race.vb[(i + n) % N] * k; let t = 1e9; for (let n = 1; n <= 3 + v * 0.07; n++) t = Math.min(t, r(n)); // vb already holds the braking zone before each corner
+    const over = v - t; let b = 0; if (over > 0.4) b = clamp(0.25 + over * 0.16, 0, 1) * (1 - 0.35 * Math.min(1, Math.abs(car.steer))); pilot.brk += clamp(b - pilot.brk, -dt * 9, dt * 7);
+    if (pilot.brk > 0.04) { o.brake = Math.max(o.brake, pilot.brk); o.throttle = 0; } else if (over > -2.5) o.throttle = Math.min(o.throttle, clamp(0.3 - over * 0.28, 0, 1));
   }
   /** Steers, throttles and brakes into `o`. The player's own brake only adds to it. */
   function easy(car, cars, track, o, dt) {

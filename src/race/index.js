@@ -5,6 +5,8 @@
 const SECTORS = [0, 1 / 3, 2 / 3];
 /** detect: where the gap to the car ahead is measured; start..end: where the flap may open (metres from the line). */
 export const DRS_ZONES = [{ name: 'Main straight', detect: 3405, start: 3595, end: 392 }, { name: 'Descent', detect: 2765, start: 3022, end: 3108 }];
+/** After the flag: longest wait for a human still driving, longest wait after the first human finishes, and how long parked counts as retired (s). */
+export const CLOSE = { flag: 120, human: 45, parked: 10 };
 const CELL = 20, WARNINGS = 3;
 
 export function createRace({ cars, track, laps = 3, session = {}, random = Math.random }) {
@@ -13,13 +15,17 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
   const r = {
     phase: 'grid', lights: 0, lightsOut: false, laps, time: 0, order: cars.slice(), events: [], flag: 'none', yellow: false, yellowS: -1, drsEnabled: false, drsZones: DRS_ZONES, fastestLap: null, bestSectors: [Infinity, Infinity, Infinity], results: null, leaderLap: 1, lastLap: false,
     skipCountdown() { if (r.phase === 'grid') go(); }, step, gapBetween, gapTo: (a, b) => gapBetween(a, b),
+    /** Classify right now (skip to results). Cars still running are placed by projection. Returns the rows. */
+    finalise() { if (r.phase !== 'finished') { if (r.phase === 'grid') go(); r.flag = 'chequered'; r.yellow = false; conclude(); } return r.results; },
+    /** Seconds until the race is closed for humans still out, or null while nothing is counting. */
+    closingIn: null,
     /** True when a yellow flag is out within the next 260 m. */
     yellowNear(car) { if (!r.yellow) return false; const d = (r.yellowS - car.s + L) % L; return d < 260 || d > L - 30; },
   };
   for (const c of cars) {
     c.timing = { lap: 1, lapTime: 0, lastLap: 0, bestLap: 0, sector: 1, sectors: [0, 0, 0], bestSectors: [0, 0, 0], lastSectors: [0, 0, 0], gapAhead: 0, gapBehind: 0, gapLeader: 0, lapsDown: 0, penalties: 0, warnings: 0, valid: true, finishTime: 0, totalTime: 0, wrongWay: false, gridPosition: c.id + 1, lapTimes: [] };
     c.finished = false; c.lap = 1; c.wrongWay = false; c.drsAvailable = false;
-    state.set(c, { prog: c.s > L / 2 ? c.s - L : c.s, lastS: c.s, done: 0, lapStart: 0, sectorStart: 0, sector: 0, pass: new Float64Array(NC).fill(-1), passN: new Float64Array(NC).fill(-1e9), cell: -1e9, armed: [false, false], offT: 0, offV: 0, offPushed: false, wrongT: 0, hit: null, resets: c.resets || 0, slowT: 0, pos: c.position, pend: null, x0: c.pos.x, z0: c.pos.z, drs: false });
+    state.set(c, { prog: c.s > L / 2 ? c.s - L : c.s, lastS: c.s, done: 0, lapStart: 0, sectorStart: 0, sector: 0, pass: new Float64Array(NC).fill(-1), passN: new Float64Array(NC).fill(-1e9), cell: -1e9, armed: [false, false], offT: 0, offV: 0, offPushed: false, wrongT: 0, hit: null, resets: c.resets || 0, slowT: 0, idleT: 0, pos: c.position, pend: null, x0: c.pos.x, z0: c.pos.z, drs: false });
   }
   const emit = (type, car = null, extra) => { const e = { id: ++eid, type, car, time: r.time, raceTime: r.time, ...extra }; r.events.push(e); if (r.events.length > 80) r.events.splice(0, r.events.length - 60); return e; };
   const penalise = (c, seconds, reason) => { c.timing.penalties += seconds; emit('penalty', c, { seconds, reason }); };
@@ -99,6 +105,7 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
       if (c.resets !== q.resets) { q.resets = c.resets; T.valid = false; emit('reset', c); }
       // wrong way
       const bad = Math.abs(c.headingError) > 1.9 && c.forwardSpeed > 2.5; q.wrongT = bad ? q.wrongT + dt : Math.max(0, q.wrongT - dt * 3); const ww = c.wrongWay ? q.wrongT > 0 : q.wrongT > 0.8; if (ww !== c.wrongWay) { c.wrongWay = T.wrongWay = ww; emit('wrongWay', c, { on: ww }); }
+      if (c.speed > 4) q.idleT = 0; else q.idleT += dt;
       q.slowT = c.speed < 9 && now > 9 && !c.finished ? q.slowT + dt : 0;
     }
     // yellow flag for a car stopped on the circuit
@@ -115,11 +122,17 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
         if (c.position !== q.pos) { if (!q.pend || q.pend.p !== c.position) q.pend = { p: c.position, t: 0 }; q.pend.t += dt; if (q.pend.t > 0.6) { if (c.position < q.pos && now > 4) { const other = O[i + 1]; if (other && !other.finished && Math.abs(state.get(other).prog - q.prog) < 150) emit('overtake', c, { other, position: c.position }); } q.pos = c.position; q.pend = null; } } else q.pend = null;
       } else if (i && T.gapLeader === undefined) T.gapLeader = 0;
     }
+    // the race closes once every human is home. Anyone still out gets the lap they are on, unless they have parked or the first human home has waited long enough.
     if (finishers && r.phase !== 'finished') {
-      const players = cars.filter((c) => c.isPlayer), wait = players.length ? players : cars; if (wait.every((c) => c.finished) || now - state.get(lead).lapStart > 150) { r.phase = 'finished'; r.results = classify(); emit('classified'); }
+      if (r.chequeredAt === undefined) r.chequeredAt = now;
+      let out = 0, moving = 0, humans = 0, first = 1e9; for (const c of cars) if (c.isPlayer) { humans++; if (c.finished) first = Math.min(first, c.timing.finishTime); else { out++; if (state.get(c).idleT < CLOSE.parked) moving++; } }
+      if (!humans) for (const c of cars) if (!c.finished) { out++; moving++; }
+      const end = Math.min(r.chequeredAt + CLOSE.flag, first + CLOSE.human); r.closingIn = out ? Math.max(0, end - now) : 0;
+      if (!out || !moving || now >= end) conclude();
     }
     if (r.phase === 'finished' && finishers !== r.classified) { r.classified = finishers; r.results = classify(); }
   }
+  function conclude() { r.phase = 'finished'; r.closingIn = null; r.results = classify(); emit('classified'); }
   const gapOf = (a, b, now) => (a.finished ? Math.max(0, now - a.timing.finishTime) + Math.max(0, (state.get(b).done + 1) * L - state.get(b).prog) / Math.max(20, b.speed) : gapBetween(a, b));
   function ahead(a, b) { if (a.finished !== b.finished) return a.finished; const A = state.get(a), B = state.get(b); return a.finished ? A.finishOrder < B.finishOrder : A.prog > B.prog + 1e-6; }
   /** Final classification: laps first, then time including penalties. Cars still running are placed by projection. */

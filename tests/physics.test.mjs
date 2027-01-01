@@ -43,7 +43,7 @@ test('walls: no tunnelling, no explosion, impacts are published', () => {
   }
 });
 test('car contact conserves sanity', () => {
-  for (const [dl, v2, h] of [[0, 30, 0], [1.2, 40, 0], [1.9, 60, 0.05], [0, -30, 0]]) {
+  for (const [dl, v2, h] of [[0, 30, 0], [1.2, 40, 0], [1.8, 60, 0.05], [0, -30, 0]]) {
     const a = makeCar({}, track, 0, 0), b = makeCar({}, track, 1, 1); a.placeAt(3800, 0, 70); b.placeAt(3812, dl, Math.max(0, v2)); if (v2 < 0) { b.body.vx = -30 * Math.sin(b.yaw); b.body.vz = -30 * Math.cos(b.yaw); } void h; let touched = false;
     for (let i = 0; i < 360; i++) { for (const c of [a, b]) c.setControls({ steer: 0, throttle: 0, brake: 0.2 }); stepCars([a, b], DT, track); touched ||= a.impacts.some((m) => m.kind === 'car'); for (const c of [a, b]) { assert.ok(finite(c)); assert.ok(c.speed < 75); assert.ok(c.pos.y - track.profile(c.s, c.lateral) < 0.4); } }
     assert.ok(touched); if (v2 >= 0) assert.ok(a.damage < 0.9 && b.damage < 0.9); const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z; assert.ok(Math.hypot(dx, dz) > 1.8, 'separated');

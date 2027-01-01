@@ -1,7 +1,8 @@
 // HDR post chain. One MSAA half-float scene target, then:
 //   ao (half res) -> gbuf (half res: velocity, denoised AO + car contact occlusion, view depth) -> lens (motion blur + DOF, full res)
 //   -> bloom pyramid -> composite (glare, tone map, grade) -> FXAA + sharpen + grain to the canvas.
-// No pass keeps history in a texture, so split-screen views share targets; per-view motion state lives in motion.js.
+// A light temporal resolve (sub-pixel jitter, reprojection, neighbourhood clip) sits between gbuf and lens; its history belongs to one view only, so
+// split halves and phone pictures never see each other's past. Everything else is shared; per-view motion state lives in motion.js.
 import * as THREE from 'three';
 import { TONEMAP } from './chunks.js';
 import { SUN_DIR } from './atmosphere.js';
@@ -37,40 +38,58 @@ void main(){
   vis=vis/float(SLICES); vis=vis>=0.?min(vis,1.):vis<0.?0.:1.; gl_FragColor=vec4(mix(1.,vis,smoothstep(1.5,6.,rp/t.y)*(1.-smoothstep(90.,200.,z))));
 }`;
 const GBUF = COMMON + /* glsl */`
-uniform sampler2D tAO; uniform vec2 aoTexel; uniform mat4 invView,prevVP,carInv[${MAX_CARS}],carPrev[${MAX_CARS}]; uniform vec3 camPos,camDelta; uniform int cars; uniform float shutter,keepSharp,aoOn;
+uniform sampler2D tAO,tColor; uniform vec2 aoTexel; uniform mat4 invView,prevVP,carInv[${MAX_CARS}],carPrev[${MAX_CARS}]; uniform vec3 camPos,camDelta; uniform int cars; uniform float keepSharp,aoOn;
 void main(){
   float d=textureLod(tDepth,vUv,0.).r,z=viewZ(d); vec3 P=mat3(invView)*vpos(vUv,min(z,nf.y*.98)); // camera-relative world position
   float ao=1.;
   if(aoOn>.5){ float w=0.,s=0.; for(int y=0;y<4;y++)for(int x=0;x<4;x++){ vec2 uv=vUv+(vec2(x,y)-1.5)*aoTexel; float k=max(1e-3,1.-abs(zAt(uv)-z)/(z*.025+.03)); s+=textureLod(tAO,uv,0.).r*k; w+=k; } ao=s/w; }
-  vec3 Q=P; float mb=1.,occ=1.;
+  vec3 Q=P; float own=0.,occ=1.; bool car=textureLod(tColor,snap(vUv),0.).a<.5; // car paint is tagged with alpha 0 (chunks.js), so the road inside a car's box keeps the road's motion
   if(z<400.) for(int i=0;i<${MAX_CARS};i++){ if(i>=cars) break; // rigid reprojection inside each car's box, so every car carries its own true motion
     vec3 l=(carInv[i]*vec4(P,1.)).xyz; if(dot(l,l)>30.) continue;
-    if(abs(l.x)<1.12&&abs(l.z-.1)<3.05&&l.y>.045&&l.y<1.35){ Q=(carPrev[i]*vec4(l,1.)).xyz; if(i==0) mb=keepSharp; }
+    if(car&&abs(l.x)<1.25&&abs(l.z-.1)<3.3&&abs(l.y-.5)<1.1){ Q=(carPrev[i]*vec4(l,1.)).xyz; own=i==0?keepSharp:0.; }
     vec2 e=max(abs(l.xz-vec2(0.,.05))-vec2(.62,2.1),0.); occ*=1.-.62*exp(-dot(e,e)*3.2)*smoothstep(.16,.02,abs(l.y)); // soft ambient occlusion of the floor on the road
   }
-  vec4 c=prevVP*vec4(Q+camDelta,1.); vec2 v=c.w>.05?(vUv-(c.xy/c.w*.5+.5))*shutter*mb:vec2(0.);
-  v.x*=proj.w/proj.z; float L=length(v); v*=min(1.,.032/max(L,1e-5)); v.x*=proj.z/proj.w; // clamp the streak to 3.2% of the height
-  gl_FragColor=vec4(v,ao*occ,z);
+  vec4 c=prevVP*vec4(Q+camDelta,1.); vec2 v=c.w>.05?vUv-(c.xy/c.w*.5+.5):vec2(0.);
+  gl_FragColor=vec4(v,ao*occ+2.*own,z); // full motion since the last draw; +2 marks the followed car, which the shutter leaves sharp
+}`;
+const TAA = COMMON + /* glsl */`
+uniform sampler2D tColor,tHist,tG; uniform vec2 gSize; uniform float mode; uniform mat4 holdVP,invView; uniform vec3 holdDelta; // mode 0 reset, 1 follow the velocity buffer, 2 same instant drawn again
+vec3 enc(vec3 c){ c=any(isnan(c))||any(isinf(c))?vec3(0.):max(c,0.); c/=1.+max(c.r,max(c.g,c.b)); return vec3(dot(c,vec3(.25,.5,.25)),c.r*.5-c.b*.5,-c.r*.25+c.g*.5-c.b*.25); }
+vec3 dec(vec3 y){ float t=y.x-y.z; vec3 c=max(vec3(t+y.y,y.x+y.z,t-y.y),0.); return c/max(1.-max(c.r,max(c.g,c.b)),.0004); }
+vec3 hist(vec2 uv){ // 5-tap Catmull-Rom keeps the picture crisp after many reprojections
+  vec2 p=uv/proj.zw,c=floor(p-.5)+.5,f=p-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w=w1+w2,a=(c-1.)*proj.zw,b=(c+2.)*proj.zw,m=(c+w2/w)*proj.zw;
+  vec4 s=vec4(enc(textureLod(tHist,vec2(m.x,a.y),0.).rgb),1.)*w.x*w0.y+vec4(enc(textureLod(tHist,vec2(a.x,m.y),0.).rgb),1.)*w0.x*w.y+vec4(enc(textureLod(tHist,m,0.).rgb),1.)*w.x*w.y+vec4(enc(textureLod(tHist,vec2(b.x,m.y),0.).rgb),1.)*w3.x*w.y+vec4(enc(textureLod(tHist,vec2(m.x,b.y),0.).rgb),1.)*w.x*w3.y; return s.rgb/s.a; }
+void main(){
+  vec3 m=vec3(0.),q=vec3(0.),c=vec3(0.),lo=vec3(9.),hi=vec3(-9.); for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ vec3 s=enc(textureLod(tColor,vUv+vec2(x,y)*proj.zw,0.).rgb); if(x==0&&y==0) c=s; m+=s; q+=s*s; lo=min(lo,s); hi=max(hi,s); }
+  if(mode<.5){ gl_FragColor=vec4(dec(c),1.); return; }
+  vec2 v; if(mode<1.5){ ivec2 b=ivec2(floor(vUv*gSize-.5)),e=ivec2(gSize)-1; float n=1e9; for(int k=0;k<4;k++){ vec4 g=texelFetch(tG,clamp(b+ivec2(k&1,k>>1),ivec2(0),e),0); if(g.w<n){ n=g.w; v=g.xy; } } }
+  else { vec2 u=snap(vUv); vec4 h=holdVP*vec4(mat3(invView)*vpos(u,min(zAt(u),nf.y*.98))+holdDelta,1.); v=u-(h.xy/h.w*.5+.5); }
+  vec2 uv=vUv-v; if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))){ gl_FragColor=vec4(dec(c),1.); return; }
+  m/=9.; vec3 sd=sqrt(max(q/9.-m*m,0.))*1.25+.002,h=hist(uv),d=h-m; vec3 r=abs(d)/sd; float k=max(r.x,max(r.y,r.z)); if(k>1.) h=m+d/k; h=clamp(h,min(lo,c),max(hi,c));
+  float sp=length(v/proj.zw); gl_FragColor=vec4(dec(mix(h,c,mix(.1,.22,smoothstep(2.,40.,sp)))),1.);
 }`;
 const LENS = COMMON + /* glsl */`
-uniform sampler2D tColor,tG; uniform vec2 gSize; uniform vec3 dof; uniform float aoOn,seed;
+uniform sampler2D tColor,tG; uniform vec2 gSize; uniform vec3 dof; uniform float aoOn,seed,shutter;
+vec4 gb(vec2 uv){ return texelFetch(tG,clamp(ivec2(uv*gSize),ivec2(0),ivec2(gSize)-1),0); }
+float aoOf(float a){ return a>1.5?a-2.:a; }
+vec2 streak(vec4 g){ if(g.z>1.5) return vec2(0.); vec2 v=g.xy*shutter/proj.zw; float L=length(v); return v*min(1.,.042/proj.w/max(L,1e-4)); } // pixels, at most 4.2% of the height
 vec3 safe(vec3 c){ return any(isnan(c))||any(isinf(c))?vec3(0.):clamp(c,0.,3000.); } // one bad pixel from any material must not poison the bloom pyramid
 float coc(float z){ return min(dof.y,dof.x*max(0.,abs(1./dof.z-1./z)-5./(dof.z*dof.z))*(z>dof.z?1.:.35)); } // 5 m either side of the subject is fully sharp
 vec3 shade(vec3 c,float ao){ float l=dot(c,vec3(.2126,.7152,.0722)); ao=mix(ao,1.,.4*smoothstep(.15,1.2,l)); vec3 t=clamp(c/(l+.02),0.,2.)*.12; return c*mix(vec3(ao),vec3(1.),t*(1.-ao)); } // sunlit surfaces keep most of their light; tinted bounce in the creases
 void main(){
   vec3 c=safe(textureLod(tColor,vUv,0.).rgb); float z=zAt(vUv);
   vec2 f=vUv*gSize-.5,b=floor(f); vec4 g=vec4(0.); float best=1e9; ivec2 m=ivec2(gSize)-1; // depth-aware pick out of the 4 half-res neighbours keeps silhouettes clean
-  float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tG,clamp(ivec2(b)+o,ivec2(0),m),0); float e=abs(s.w-z)/z; vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-4,1.-e*30.); ao+=s.z*w; wa+=w; if(e<best){ best=e; g=s; } } ao/=wa;
+  float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tG,clamp(ivec2(b)+o,ivec2(0),m),0); float e=abs(s.w-z)/z; vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-4,1.-e*30.); ao+=aoOf(s.z)*w; wa+=w; if(e<best){ best=e; g=s; } } ao/=wa;
   c=shade(c,ao);
   #if TAPS > 0
-  vec2 px=1./proj.zw,v=g.xy; float C=dof.x>0.?coc(z):0.,len=length(v*px);
+  vec2 v=streak(g); float C=dof.x>0.?coc(z):0.,len=length(v);
   if(len>.7||C>.0006){
-    float j=ign(gl_FragCoord.xy+seed),a=j*6.2831853,W=1.; vec3 A=c;
-    for(int i=0;i<TAPS;i++){
-      float u=(float(i)+j)/float(TAPS); float an=a+float(i)*2.3999632; vec2 uv=vUv+v*(u-.5)+vec2(cos(an)*proj.y/proj.x,sin(an))*C*sqrt(u);
+    float j=ign(gl_FragCoord.xy+seed),a=j*6.2831853,W=1./float(TAPS); vec3 A=c*W; int n=int(clamp(max(len/1.7,C/proj.w*1.6),6.,float(TAPS))); // taps follow the streak, never more than ~1.7 px apart
+    for(int i=0;i<TAPS;i++){ if(i>=n) break;
+      float u=(float(i)+j)/float(n),an=a+float(i)*2.3999632; vec2 uv=vUv+v*proj.zw*(u-.5)+vec2(cos(an)*proj.y/proj.x,sin(an))*C*sqrt(fract(u*7.+j));
       if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) continue;
-      vec4 s=textureLod(tG,uv,0.); float front=clamp((z-s.w)/(z*.04+.05),0.,1.),sv=length(s.xy*px),keep=max(clamp(sv/max(len,.01),0.,1.)*step(.7,len),C>.0006?clamp(coc(s.w)/C,0.,1.):0.); // nearer, sharper things never smear over what is behind them
-      float w=mix(1.,keep,front); vec3 q=min(safe(textureLod(tColor,uv,0.).rgb),vec3(60.)); A+=shade(q,s.z)*w; W+=w;
+      vec4 s=gb(uv); float front=clamp((z-s.w)/(z*.04+.05),0.,1.),sv=length(streak(s)),keep=max(clamp(sv/max(len,.01),0.,1.)*step(.7,len),C>.0006?clamp(coc(s.w)/C,0.,1.):0.); // nearer, sharper things never smear over what is behind them
+      float w=mix(1.,keep,front)*(len>.7?.5-.5*cos(6.2831853*u)+.02:1.); vec3 q=min(safe(textureLod(tColor,uv,0.).rgb),vec3(60.)); A+=shade(q,aoOf(s.z))*w; W+=w; // soft shutter: a box one turns lettering into double images
     }
     c=A/W;
   }
@@ -120,30 +139,38 @@ export function createPost({ renderer, quality, sunIrradiance }) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quadScene = new THREE.Scene(), quad = new THREE.Mesh(tri); quad.frustumCulled = false; quadScene.add(quad); quadScene.matrixWorldAutoUpdate = false;
   const shared = { tDepth: { value: null }, proj: { value: new THREE.Vector4() }, nf: { value: new THREE.Vector2() } };
   const mat = (fragmentShader, uniforms, defines = {}, vertexShader = VERT) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, toneMapped: false, fog: false });
-  const V = (v) => ({ value: v }), v2 = () => V(new THREE.Vector2()), aoOn = V(Q > 0 ? 1 : 0), seed = V(0), mats4 = () => V(Array.from({ length: MAX_CARS }, () => new THREE.Matrix4()));
+  const V = (v) => ({ value: v }), v2 = () => V(new THREE.Vector2()), aoOn = V(Q > 0 ? 1 : 0), seed = V(0), shutter = V(0), mats4 = () => V(Array.from({ length: MAX_CARS }, () => new THREE.Matrix4()));
   const ao = mat(AO, { ...shared, radius: V(1.5) }, { SLICES: 2, STEPS: Q > 2 ? 5 : Q > 1 ? 4 : 3 });
-  const gbuf = mat(GBUF, { ...shared, tAO: V(null), aoTexel: v2(), invView: V(new THREE.Matrix4()), prevVP: V(new THREE.Matrix4()), carInv: mats4(), carPrev: mats4(), camPos: V(new THREE.Vector3()), camDelta: V(new THREE.Vector3()), cars: V(0), shutter: V(0), keepSharp: V(0), aoOn });
-  const lens = mat(LENS, { ...shared, tColor: V(null), tG: V(null), gSize: v2(), dof: V(new THREE.Vector3(0, 0.008, 10)), aoOn, seed }, { TAPS: Q > 2 ? 18 : Q > 1 ? 12 : 0 });
+  const gbuf = mat(GBUF, { ...shared, tAO: V(null), aoTexel: v2(), invView: V(new THREE.Matrix4()), prevVP: V(new THREE.Matrix4()), carInv: mats4(), carPrev: mats4(), camPos: V(new THREE.Vector3()), camDelta: V(new THREE.Vector3()), cars: V(0), shutter, keepSharp: V(1), tColor: V(null), aoOn });
+  const taa = mat(TAA, { ...shared, tColor: V(null), tHist: V(null), tG: V(null), gSize: v2(), mode: V(0), holdVP: V(null), invView: V(null), holdDelta: V(null) });
+  const lens = mat(LENS, { ...shared, tColor: V(null), tG: V(null), gSize: v2(), dof: V(new THREE.Vector3(0, 0.008, 10)), aoOn, seed, shutter }, { TAPS: Q > 2 ? 28 : Q > 1 ? 20 : 0 });
   const down = mat(DOWN, { t: V(null), px: v2(), first: V(0) }), up = mat(UP, { t: V(null), px: v2(), gain: V(1) }); up.blending = THREE.CustomBlending; up.blendSrc = THREE.OneFactor; up.blendDst = THREE.OneFactor; up.transparent = true;
   const sun = V(new THREE.Vector4()), aspect = V(1), comp = mat(COMP, { tDepth: shared.tDepth, tColor: V(null), tBloom: V(null), sun, sunCol: V(sunIrradiance), aspect, exposure: V(1.0), bloom: V(0.05), vignette: V(0.3) }, { BLOOM_NORM: (Q > 1 ? 3.4 : 2.9).toFixed(1) }, COMP_V);
-  const final = mat(FINAL, { t: V(null), px: v2(), grain: V(0.012), seed, sharp: V(0.4) });
+  const final = mat(FINAL, { t: V(null), px: v2(), grain: V(0.012), seed, sharp: V(0.55) });
   const half = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-  const sceneRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q > 1 ? 4 : 2, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  sceneRT.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); sceneRT.depthTexture.minFilter = sceneRT.depthTexture.magFilter = THREE.NearestFilter;
-  const aoRT = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), gRT = new THREE.WebGLRenderTarget(4, 4, half), lensRT = new THREE.WebGLRenderTarget(4, 4, half), ldrRT = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false });
-  const levels = Array.from({ length: Q > 1 ? 6 : 5 }, () => new THREE.WebGLRenderTarget(4, 4, half));
-  let w = 0, h = 0;
-  const size = (W, H) => { if (W === w && H === h) return; w = W; h = H; const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2); sceneRT.setSize(W, H); lensRT.setSize(W, H); ldrRT.setSize(W, H); aoRT.setSize(hw, hh); gRT.setSize(hw, hh); let a = W, b = H; for (const l of levels) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); l.setSize(a, b); } };
+  // Render targets are pooled by size, because PC panes and phone pictures of different shapes alternate every frame and must never reallocate.
+  const pool = []; let w = 0, h = 0, tick = 0, sceneRT, aoRT, gRT, lensRT, ldrRT, levels;
+  const makeTargets = (W, H) => {
+    const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2), sc = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: Q > 1 ? 4 : 2, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); sc.depthTexture = new THREE.DepthTexture(W, H, THREE.UnsignedIntType); sc.depthTexture.minFilter = sc.depthTexture.magFilter = THREE.NearestFilter;
+    const t = { w: W, h: H, used: 0, sc, ao: new THREE.WebGLRenderTarget(hw, hh, { format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), g: new THREE.WebGLRenderTarget(hw, hh, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), lens: new THREE.WebGLRenderTarget(W, H, half), ldr: new THREE.WebGLRenderTarget(W, H, { depthBuffer: false }), lv: [] };
+    let a = W, b = H; for (let i = 0; i < (Q > 1 ? 6 : 5); i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); t.lv.push(new THREE.WebGLRenderTarget(a, b, half)); } return t;
+  };
+  const drop = (t) => { t.sc.depthTexture.dispose(); for (const r of [t.sc, t.ao, t.g, t.lens, t.ldr, ...t.lv]) r.dispose(); };
+  const size = (W, H) => { tick++; let t = pool.find((x) => x.w === W && x.h === H); if (!t) pool.push(t = makeTargets(W, H)); t.used = tick; for (let i = pool.length - 1; i >= 0; i--) if (tick - pool[i].used > 240 || (pool.length > 4 && pool[i] !== t && tick - pool[i].used > 8)) { drop(pool[i]); pool.splice(i, 1); } w = W; h = H; sceneRT = t.sc; aoRT = t.ao; gRT = t.g; lensRT = t.lens; ldrRT = t.ldr; levels = t.lv; };
   const pass = (m, target) => { quad.material = m; renderer.setRenderTarget(target); renderer.render(quadScene, cam); };
-  const sp = new THREE.Vector3();
+  const sp = new THREE.Vector3(), pasts = new Map(), halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r - 0.5; }, JITTER = Array.from({ length: 8 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)]);
+  const pastOf = (view) => { let p = pasts.get(view); if (!p) pasts.set(view, p = { a: null, b: null, n: 0, used: 0 }); p.used = tick; for (const [k, q] of pasts) if (tick - q.used > 240) { q.a?.dispose(); q.b?.dispose(); pasts.delete(k); } return p; }; // a view that left the layout gives its memory back
   /** rect = physical pixels on the canvas (GL origin), scale = dynamic resolution factor. */
-  function render(scene, view, camera, motion, rect, scale, focus) {
+  function render(scene, view, camera, motion, rect, scale, focus, lod = 1) {
     size(Math.max(8, Math.round(rect.z * scale)), Math.max(8, Math.round(rect.w * scale)));
-    renderer.setRenderTarget(sceneRT); renderer.setScissorTest(false); renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false;
+    renderer.setRenderTarget(sceneRT); renderer.setScissorTest(false); renderer.autoClear = true; const past = pastOf(view), J = JITTER[past.n++ % 8], P = camera.projectionMatrix.elements, p8 = P[8], p9 = P[9], zoom = camera.zoom; P[8] += J[0] * 2 / w; P[9] += J[1] * 2 / h; camera.zoom = zoom * lod; renderer.render(scene, camera); camera.zoom = zoom; P[8] = p8; P[9] = p9; renderer.autoClear = false; // lod < 1 makes THREE.LOD objects pick cheaper levels; the projection is already built
     const ty = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / camera.zoom, tx = ty * camera.aspect; shared.tDepth.value = sceneRT.depthTexture; shared.proj.value.set(tx, ty, 1 / w, 1 / h); shared.nf.value.set(camera.near, camera.far); seed.value = (seed.value + 5.588) % 640;
     pass(ao, aoRT);
-    const g = gbuf.uniforms; g.tAO.value = aoRT.texture; g.aoTexel.value.set(1 / aoRT.width, 1 / aoRT.height); motion.fill(g, camera); pass(gbuf, gRT);
-    const l = lens.uniforms; l.tColor.value = sceneRT.texture; l.tG.value = gRT.texture; l.gSize.value.set(gRT.width, gRT.height);
+    const g = gbuf.uniforms; g.tAO.value = aoRT.texture; g.aoTexel.value.set(1 / aoRT.width, 1 / aoRT.height); g.tColor.value = sceneRT.texture; motion.fill(g, camera); pass(gbuf, gRT);
+    if (!past.b || past.b.width !== w || past.b.height !== h) { past.b?.dispose(); past.b = new THREE.WebGLRenderTarget(w, h, half); } // history of another size still works, it is read by uv
+    const t = taa.uniforms; t.tColor.value = sceneRT.texture; t.tHist.value = past.a?.texture || null; t.tG.value = gRT.texture; t.gSize.value.set(gRT.width, gRT.height); t.mode.value = !past.a || motion.history === 'reset' ? 0 : motion.history === 'flow' ? 1 : 2; t.holdVP.value = motion.holdVP; t.holdDelta.value = motion.holdDelta; t.invView.value = camera.matrixWorld; pass(taa, past.b);
+    const now = past.b; past.b = past.a; past.a = now;
+    const l = lens.uniforms; l.tColor.value = now.texture; l.tG.value = gRT.texture; l.gSize.value.set(gRT.width, gRT.height);
     if (Q > 1 && focus) l.dof.value.set((focus.aperture || 0) / ty, 0.007, Math.max(1, focus.distance)); else l.dof.value.x = 0;
     pass(lens, lensRT);
     let src = lensRT; for (let i = 0; i < levels.length; i++) { down.uniforms.t.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); down.uniforms.first.value = i ? 0 : 1; pass(down, levels[i]); src = levels[i]; }

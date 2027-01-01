@@ -47,7 +47,8 @@ float hgpSunShadow(){
 #endif
 `;
 export function installChunks(atmo) {
-  const C = THREE.ShaderChunk; if (C.__hgp) return; Object.defineProperty(C, '__hgp', { value: true, enumerable: false });
+  const C = THREE.ShaderChunk; if (C.__hgp) return; // HGP_CAR is set on car materials by casters.js; alpha 0 tags their pixels for the velocity pass
+  C.opaque_fragment += '\n#ifdef HGP_CAR\n\tgl_FragColor.a = 0.0;\n#endif\n'; Object.defineProperty(C, '__hgp', { value: true, enumerable: false });
   C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(/#endif\s*$/, SHADOW + '\n#endif\n');
   // Sun = directional light 0; lights 1..CASCADES-1 only carry the outer shadow cascades and emit nothing.
   const start = C.lights_fragment_begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )'), end = C.lights_fragment_begin.indexOf('#if ( NUM_RECT_AREA_LIGHTS > 0 )');
@@ -61,6 +62,18 @@ export function installChunks(atmo) {
 	directLight.color *= ( receiveShadow && dot( geometryNormal, directLight.direction ) > -0.35 ) ? hgpSunShadow() : 1.0;
 	#endif
 	RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	#if defined( STANDARD ) && ! defined( HGP_CAR )
+	{ // asphalt into the sun: traffic polishes the tops of the aggregate, a second, tighter lobe that one roughness value cannot give. Dark, neutral, level, rough surfaces only
+		vec3 hc = material.diffuseColor; float hm = max( hc.r, max( hc.g, hc.b ) ), hs = ( hm - min( hc.r, min( hc.g, hc.b ) ) ) / ( hm + 1e-4 );
+		float hw = smoothstep( .9, .97, dot( geometryNormal, viewMatrix[ 1 ].xyz ) ) * ( 1. - smoothstep( .12, .22, hm ) ) * ( 1. - smoothstep( .22, .4, hs ) ) * smoothstep( .35, .55, material.roughness );
+		if ( hw > 0. ) {
+			vec3 hh = normalize( directLight.direction + geometryViewDir ); float nh = saturate( dot( geometryNormal, hh ) ), nl = saturate( dot( geometryNormal, directLight.direction ) ), nv = max( dot( geometryNormal, geometryViewDir ), .06 ), vh = saturate( dot( geometryViewDir, hh ) );
+			float a2 = .042, dd = nh * nh * ( a2 - 1. ) + 1., D = a2 / ( 3.14159 * dd * dd ), V = .5 / ( nl * sqrt( a2 + ( 1. - a2 ) * nv * nv ) + nv * sqrt( a2 + ( 1. - a2 ) * nl * nl ) ), F = .04 + .96 * pow( 1. - vh, 5. );
+			reflectedLight.directSpecular += directLight.color * nl * min( D * V * F, 6. ) * .17 * hw * vec3( .95, 1., 1.08 );
+			vec3 hk = mix( vec3( 1. ), vec3( .9, .985, 1.17 ), hw ); reflectedLight.directDiffuse *= hk; reflectedLight.directSpecular *= hk; // binder is faintly blue-black, not brown
+		}
+	}
+	#endif
 	#pragma unroll_loop_start
 	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
 		#if UNROLLED_LOOP_INDEX >= ${CASCADES}

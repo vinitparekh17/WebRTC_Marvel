@@ -1,5 +1,5 @@
 // Offline cloudscape bake: ray-marched cumulus + cirrus seen from the circuit, lit by the game's sun direction.
-//   gcc -O3 -march=native -ffast-math -fopenmp clouds.c -lm -o /tmp/clouds && /tmp/clouds 4096 768 out.pgm
+//   gcc -O3 -march=native -ffast-math -fopenmp clouds.c -lm -o /tmp/clouds && /tmp/clouds 8192 1536 out.pgm (then halve it per tile: anti-aliases the distant banks)
 // Output: greyscale, three stacked tiles (top to bottom): sqrt(sun scatter*2.5), sqrt(ambient), transmittance. u = atan2(x,z)/2pi, row 0 of
 // each tile = zenith, elevation = v^2*90deg. Colour is applied at run time (sky.js) so the bake never has to be redone for grading.
 #include <stdio.h>
@@ -21,16 +21,17 @@ static float smp(const float*v,float x,float y,float z){x-=floorf(x);y-=floorf(y
   return (1-c)*((1-b)*((1-a)*V(X,Y,Z)+a*V(X1,Y,Z))+b*((1-a)*V(X,Y1,Z)+a*V(X1,Y1,Z)))+c*((1-b)*((1-a)*V(X,Y,Z1)+a*V(X1,Y,Z1))+b*((1-a)*V(X,Y1,Z1)+a*V(X1,Y1,Z1)));}
 static const float R=6360e3f,B=1150,T=3300;static float S[3];
 static float cover(float x,float z){ // where the cumulus lives: inland build-ups, scattered over the sea, clearer around the sun
-  float d=sqrtf(x*x+z*z)+1,c=smp(base,x/52000+.31f,.13f,z/52000+.7f)*.6f+smp(base,x/17000+.1f,.57f,z/17000+.2f)*.4f;
+  float d=sqrtf(x*x+z*z)+1,far=sm(12000,40000,d)*.17f,c=smp(base,x/52000+.31f,.13f,z/52000+.7f)*(.42f+far*.4f)+smp(base,x/19000+.1f,.57f,z/19000+.2f)*(.35f+far*.6f)+smp(base,x/8200+.3f,.27f,z/8200+.6f)*(.23f-far);
   float inland=sm(2000,-16000,z),sun=(x*S[0]+z*S[2])/(d*sqrtf(S[0]*S[0]+S[2]*S[2]));
-  return c+.10f*inland-.16f*sm(.72f,.97f,sun)*sm(16000,3000,d)+.03f*sm(9000,30000,d)-.05f*sm(5000,1500,d)-.075f;}
-static float dens(float x,float y,float z,float h,float cov,int fine){
-  float g=(h-B)/(T-B);if(g<=0||g>=1)return 0;float top=cl((cov-.50f)*4.2f,0,1);if(top<=0)return 0;
-  float hg=g/(.18f+.82f*top);if(hg>=1)return 0;float prof=sm(0,.06f,hg)*sm(1.f,.35f,hg);
-  float n=smp(base,x/5200,h/5200,z/5200)*.62f+smp(base,x/1700+.4f,h/1700,z/1700)*.38f;
-  float d=n*prof-(1-cl(.40f+top*.50f,0,1));if(d<=0)return 0;
-  if(fine){float e=smp(det,x/900,h/900,z/900)*.6f+smp(det,x/290,h/290,z/290)*.4f;float k=sm(0,.35f,hg);e=e*(1-k)+(1-e)*k;d-=e*.20f*(1-cl(d*2.2f,0,1));if(d<=0)return 0;}
-  return cl(d*3.4f,0,1);}
+  return c+.10f*inland-.16f*sm(.72f,.97f,sun)*sm(16000,3000,d)-.022f*sm(14000,45000,d)-.05f*sm(5000,1500,d)-.075f;}
+static float dens(float x,float y,float z,float h,float cov,int fine){ // a solid mound (coverage x height) whose surface is displaced by billows: no thin sheets, hooks or orphaned scraps
+  float e=(cov-.535f)*3.6f;e-=.16f*(1-sm(.08f,.4f,e));if(e<=0)return 0;float wob=(smp(base,x/2600+.2f,.37f,z/2600)-.5f)*260;
+  float g=(h-B-wob-90)/(T-B-120);if(g<=-.02f||g>=1)return 0;float H=.10f+.90f*powf(cl(e*.95f,0,1),1.45f),q=g/H;if(q>=1.25f)return 0;
+  float m=fminf(cl(e*1.5f,0,.75f),fminf(q*5.f+.1f,(1.12f-q)*.95f));if(m<=-.35f)return 0;
+  float n=smp(base,x/3600,h/3600,z/3600)*.58f+smp(base,x/1250+.4f,h/1250,z/1250)*.42f,amp=(.85f*sm(-.02f,.35f,q)+.3f)*(.4f+.6f*cl(e*2.2f,0,1));
+  float d=m-.16f+(n-.50f)*amp;if(d<=0)return 0;
+  if(fine){float k=sm(0,.3f,q),w=smp(det,x/780,h/780,z/780)*.6f+smp(det,x/250,h/250,z/250)*.4f;d-=(w*(1-k)*.6f+(1-w)*k)*.26f*(1-cl(d*2.2f,0,1));if(d<=0)return 0;}
+  d=cl(d*3.f,0,1);return d*(.25f+.75f*d);}
 static float hg(float c,float g){return (1-g*g)/(4*PI*powf(1+g*g-2*g*c,1.5f));}
 int main(int n,char**a){int W=atoi(a[1]),H=atoi(a[2]);S[0]=-.85f;S[1]=.44f;S[2]=.30f;float l=sqrtf(S[0]*S[0]+S[1]*S[1]+S[2]*S[2]);for(int i=0;i<3;i++)S[i]/=l;
   #pragma omp parallel for
@@ -41,16 +42,18 @@ int main(int n,char**a){int W=atoi(a[1]),H=atoi(a[2]);S[0]=-.85f;S[1]=.44f;S[2]=
   #pragma omp parallel for schedule(dynamic,4)
   for(int j=0;j<H;j++)for(int i=0;i<W;i++){
     float v=1-(j+.5f)/H,el=v*v*PI/2,az=(i+.5f)/W*2*PI,ce=cosf(el),dx=sinf(az)*ce,dy=sinf(el),dz=cosf(az)*ce;
-    float b=R*dy,t0=-b+sqrtf(b*b+2*R*B+B*B),t1=-b+sqrtf(b*b+2*R*T+T*T);if(t1>95000)t1=95000;
+    float b=R*dy,t0=-b+sqrtf(b*b+2*R*B+B*B),t1=-b+sqrtf(b*b+2*R*T+T*T);if(t1>95000)t1=70000;
     float cs=dx*S[0]+dy*S[1]+dz*S[2],Tr=1,L=0,A=0,J=r3(i,j,7);
-    float ph[4];for(int o=0;o<4;o++){float q=powf(.5f,o);ph[o]=.7f*hg(cs,.78f*q)+.3f*hg(cs,-.25f*q);}
+    float ph[4];for(int o=0;o<4;o++){float q=powf(.5f,o);ph[o]=.62f*hg(cs,.80f*q)+.14f*hg(cs,.93f*q)+.24f*hg(cs,-.18f*q);}
     float t=t0,big=0;int first=1;
     while(t<t1&&Tr>.01f){float st=cl(t*.0055f,34,260);if(first){t+=st*3*J;first=0;}
-      float x=dx*t,y=dy*t,z=dz*t,h=y+(x*x+z*z)/(2*R),cov=cover(x,z),d=dens(x,y,z,h,cov,1);
+      float x=dx*t,y=dy*t,z=dz*t,h=y+(x*x+z*z)/(2*R),cov=cover(x,z),d=dens(x,y,z,h,cov,t<30000);
       if(d<=0){big+=1;t+=big>2?st*2.2f:st;continue;} if(big>2){big=0;t-=st*1.6f;continue;} big=0;
-      float od=0,ls=30,lt=0;for(int k=0;k<8;k++){lt+=ls*.5f;float lx=x+S[0]*lt,ly=y+S[1]*lt,lz=z+S[2]*lt,lh=ly+(lx*lx+lz*lz)/(2*R);od+=dens(lx,ly,lz,lh,cover(lx,lz),k<4)*ls;lt+=ls*.5f;ls*=1.6f;}
+      float od=0,ls=30,lt=0;for(int k=0;k<8;k++){lt+=ls*.5f;float lx=x+S[0]*lt,ly=y+S[1]*lt,lz=z+S[2]*lt,lh=ly+(lx*lx+lz*lz)/(2*R);od+=dens(lx,ly,lz,lh,cover(lx,lz),k<4&&t<30000)*ls;lt+=ls*.5f;ls*=1.6f;}
       float sig=.045f,s=0,w=1,e=1;for(int o=0;o<4;o++){s+=w*ph[o]*expf(-od*sig*e);w*=.58f;e*=.34f;} // Wrenninge octaves stand in for multiple scattering
-      float g=cl((h-B)/(T-B),0,1),am=(.22f+.78f*powf(g,.6f))*(1-.5f*d),dt=expf(-d*sig*st),q=Tr*(1-dt);L+=q*s;A+=q*am;Tr*=dt;t+=st;}
+      float ou=0;{float q=90;for(int k=0;k<3;k++){ou+=dens(x,y+q,z,h+q,cov,0)*q;q*=2.2f;}}
+      s*=1-.55f*expf(-od*sig*.9f-d*2.2f)*(1-sm(.1f,.9f,cs)); // beer-powder: creases between billows darken when lit from behind the viewer
+      float g=cl((h-B)/(T-B),0,1),am=(.20f+.35f*powf(g,.6f)+.45f*expf(-ou*.011f)),dt=expf(-d*sig*st),q=Tr*(1-dt);L+=q*s;A+=q*am;Tr*=dt;t+=st;}
     // cirrus sheet at 8 km: anisotropic fibres
     {float C=8200,tc=-b+sqrtf(b*b+2*R*C+C*C),x=dx*tc,z=dz*tc,u=(x*.82f+z*.57f),w=(-x*.57f+z*.82f),wx=smp(base,x/60000,.3f,z/60000)*2600;
       float m=smp(base,x/70000+.5f,.8f,z/70000),f=smp(base,(u+wx)/52000,.21f,(w+wx*.5f)/11000)*.5f+smp(base,(u+wx)/21000,.61f,(w+wx*.6f)/3600)*.32f+smp(det,(u+wx)/9000,.4f,(w+wx*.7f)/1300)*.18f;
