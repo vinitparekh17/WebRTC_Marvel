@@ -14,6 +14,7 @@ import { createAudio } from '../audio/index.js';
 import { createUI } from '../ui/index.js';
 import { createInput } from '../net/input.js';
 import { planDisplay, planKey, paneRect } from './display.js';
+import { loadTextures } from './textures.js';
 
 const qs = new URLSearchParams(location.search);
 const quality = QUALITY[qs.get('quality')] || QUALITY[localStorage.getItem('hgp.quality')] || QUALITY.high;
@@ -127,6 +128,7 @@ game.draw = () => present(1 / 60, true);
 game.setCamera = (pos, look, fov = 50, view = 0) => { const v = game.views[view]; v.override = pos ? (cam) => { cam.position.set(...pos); cam.up.set(0, 1, 0); cam.fov = fov; cam.updateProjectionMatrix(); cam.lookAt(...look); } : null; };
 
 (async () => {
+  await tick('Loading surfaces', 0.04); await loadTextures();
   await tick('Laying asphalt', 0.1); trackVis = createTrackVisuals(ctx);
   await tick('Shaping the coastline', 0.35); world = createWorld(ctx);
   await tick('Building cars', 0.7); fx = createFx(ctx);
