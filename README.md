@@ -5,7 +5,7 @@ An original open-wheel racing game that runs in the browser, built with Three.js
 - **Single race** against up to 11 AI drivers
 - **Two players**, on one screen or each on their own phone
 - **Auto drive**: an AI drives your car, and you can take over at any moment
-- **Phones as controllers**: scan a code, then pick one of four control presets
+- **Phones as controllers**: scan a code, pick one of four control presets, steer by turning the phone and feel the road through vibration
 - **Streaming View**: turn the PC into a live race broadcast while players watch their own phones
 
 ## Run it
@@ -21,12 +21,13 @@ npm run build && npm start  # production build
 
 | Option | Effect |
 |---|---|
-| `--https` | Also serves `https://` on the next port up, with a self-signed certificate made by `openssl`. Needed for tilt steering. |
-| `--port 8080` | Another port (`PORT` works too) |
+| `--port 8080` | Another port (`PORT` works too). The secure address uses the next port up. |
+| `--https-port 8443` | Another port for the secure address |
+| `--http-only` | No secure address. Motion steering is then unavailable. |
 | `--host 127.0.0.1` | Listen on this computer only. Phones cannot join. |
 | `--public https://…` | Address to put in the QR code when the server is behind a proxy |
 
-With npm, put `--` before options: `npm start -- --https`.
+With npm, put `--` before options: `npm start -- --port 8080`.
 
 `npm run dev` serves the source code to anyone on your network. On a network you do not trust, use `npm start`.
 
@@ -34,20 +35,46 @@ With npm, put `--` before options: `npm start -- --https`.
 
 1. Put the phone on the same Wi-Fi as the computer.
 2. In the game open **Controllers** and scan the code. You can also open the address shown and type the six-character room code.
-3. Choose a control preset and turn the phone sideways.
+3. The first time, the phone warns about the certificate. In Chrome on Android tap **Advanced**, then **Proceed**. In Safari on iPhone tap **Show Details**, **visit this website**, then **Visit Website**.
+4. Hold the phone sideways and choose a control preset.
 
 The first phone gets seat 1, the second seat 2. If a phone drops out during a race the game pauses, and the seat is held for ten minutes. **Swap players** in Controllers exchanges the two sides.
 
 | Preset | You do | The car does |
 |---|---|---|
-| Easy | Swipe to change lane, brake, boost | Steering, throttle, braking for corners |
-| Tilt | Tilt to steer. Hold the left half to brake, the right half to boost | Throttle |
-| Touch | Steer with one thumb, brake and boost with the other | Throttle |
+| Easy | Swipe or lean to change lane, brake, boost | Steering, throttle, braking for corners |
+| Tilt | Turn the phone like a wheel. Hold the left half to brake, the right half to boost | Throttle, braking for corners |
+| Touch | Steer with one thumb, brake and boost with the other | Throttle, braking for corners |
 | Pro | Steering, throttle, brake, gears, DRS, boost | Nothing beyond your assists |
 
-The button at the bottom of the phone screen switches to the next preset, also during a race. The phone's settings have a left-handed layout. In Tilt and Touch the automatic throttle eases off before corners if **Ease off for corners** is on in Race setup, but you still have to brake.
+The button at the bottom of the phone screen switches to the next preset, also during a race. The phone's settings have a left-handed layout. **Brake help** is on for Easy, Tilt and Touch, and off for Pro. It slows the car enough to get round each corner, and braking yourself is quicker. Each preset remembers its own setting. Keyboard and gamepad players find it in Race setup.
 
-**Tilt needs `--https`.** Browsers only give motion sensor data to secure pages. The certificate is self-signed, so each phone shows a warning once that you have to accept. Without `--https`, steering is by touch.
+### Motion steering
+
+Tilt uses it, Pro can use it, and in Easy it changes lanes. Switch it in the phone's settings under **Controls**. Any comfortable angle works, in both landscape directions. The way you hold the phone during the start lights becomes straight ahead, and the crosshair button sets it again with one tap. **Steering** in the settings has sensitivity, dead zone, curve and a live preview.
+
+If motion access is declined, or the phone has no sensors, steering goes to touch and the phone says why.
+
+### Why there is a certificate warning
+
+Browsers give motion sensors only to secure pages, so the game serves `https://` as well as `http://`. It makes the certificate itself, for the addresses of this computer, and keeps it in `.certs`. The private key is never served or committed. No certificate authority knows it, hence the warning. It returns when the computer gets a new address, and once a year.
+
+**Use the plain code** in Controllers avoids the warning. Everything works there except motion steering and keeping the screen awake.
+
+### What each phone can do
+
+| | Chrome on Android | Safari on iPhone |
+|---|---|---|
+| Motion steering | Yes, on the secure address | Yes, on the secure address. Asks once per visit |
+| Vibration | Yes, with strength and an off switch | No. Web pages cannot vibrate an iPhone. Screen-edge pulses show the same events |
+| Landscape lock | Locked during a race, free in menus and pause | Cannot be locked. Held upright, the picture is turned, so it is always landscape |
+| Full screen | Yes | Add the page to the Home Screen to lose the browser bars |
+| Screen stays on | Yes, on the secure address | Yes, on the secure address, from iOS 16.4 |
+| Own picture (Individual) | Yes | Yes |
+
+This table follows what the browsers document. Automated tests cover both columns in an emulated phone, not on real devices.
+
+You can feel contact, walls, kerbs, gravel, grass, locking brakes, braking, wheelspin, acceleration, gears, boost, DRS, the start lights, each lap and the finish. Vibration stops in menus, when paused and while the AI drives. The switch is on the phone's pause screen and in its settings under **Feel**, with samples to try. Gamepads rumble for the same events (**Gamepad vibration** in Settings).
 
 **If the phone cannot open the page**, the cause is usually a guest network that isolates devices, or a firewall on the computer. If the computer has several network adapters, Controllers offers **Try another address**.
 
@@ -79,7 +106,7 @@ Individual needs a direct WebRTC link between phone and PC. On networks that blo
 | Throttle, brake | W, S | ↑, ↓ | RT, LT | Pads. Press higher for more |
 | Gear up, down | E, Q | `.`, `,` | RB, LB | + and − |
 | Reverse (hold, when stopped) | S | ↓ | LT | Brake |
-| Reset car (hold 0.7 s) | R | J | D-pad down | Circular arrow |
+| Reset car (hold 0.7 s, then 8 s wait) | R | J | D-pad down | Circular arrow |
 | Streaming View | V | K | D-pad up | Streaming View |
 | Boost (tap or hold) | Left Shift | Right Shift, Enter | A | Boost |
 | DRS | F | `/` | X | DRS, outlined when available |
@@ -94,8 +121,7 @@ With automatic gears on (the default) you never need to shift. Short driving tip
 
 ## Limitations
 
-- iPhones do not let web pages vibrate or go full screen. Adding the controller page to the Home Screen removes the browser bars.
-- Keeping the phone screen awake also needs `--https`. Without it, turn off auto-lock if the screen dims.
+- If the phone page loads over `https://` but never connects, use the plain code. Some browser versions are strict about WebSockets with a self-made certificate.
 - The phone link is meant for one local network. No STUN or TURN server is used, so the direct link will not cross the internet. When WebRTC is blocked, input goes through the game server instead. The phone shows `direct` or `relay` next to its delay.
 - Many keyboards cannot register every key combination, so two players on one keyboard may lose presses. A phone or gamepad for one of them fixes it.
 - Every view is drawn separately, so Individual with two phones draws up to four. Two phones share the frame rate, about 30 pictures a second each on a 60 Hz PC. Lower **Quality** in Settings if it stutters.
@@ -103,8 +129,8 @@ With automatic gears on (the default) you never need to shift. Short driving tip
 
 ## Development
 
-`ARCHITECTURE.md` describes the modules. `node tools/e2e.mjs` runs the end-to-end check: it starts the real server and drives a PC page and two emulated phones through pairing, menus, racing, and reconnection. It has two parts, pairing and Shared (`--part=1`), and Individual (`--part=2`). Add `--prod` to test the build. It expects a global Playwright install.
+`ARCHITECTURE.md` describes the modules. `node tools/e2e.mjs` runs the end-to-end check: it starts the real server and drives a PC page and emulated phones through pairing, menus, racing, and reconnection. It has three parts that can run side by side: pairing and Shared (`--part=1`), Individual (`--part=2`), and sensors, haptics, orientation and the secure address (`--part=3`). Add `--prod` to test the build. It expects a global Playwright install.
 
-The phone link lives in `src/net/protocol.js` (packets), `src/net/phones.js` (PC side), `src/net/video.js` (phone pictures), `src/controller/link.js` (phone side) and `server/rooms.js` (rooms and relay).
+The phone link lives in `src/net/protocol.js` (packets), `src/net/phones.js` (PC side), `src/net/video.js` (phone pictures), `src/controller/link.js` (phone side), `src/controller/motion.js` (sensor fusion), `src/controller/haptics.js` (vibration), `src/controller/frame.js` (orientation) and `server/rooms.js` (rooms and relay).
 
 The typeface is [Archivo](https://github.com/Omnibus-Type/Archivo), under the SIL Open Font License.

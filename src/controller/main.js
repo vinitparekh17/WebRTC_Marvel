@@ -1,84 +1,34 @@
 // Halcyon GP phone controller: a full-screen landscape gamepad.
 import '../ui/tokens.css'; import './style.css';
-import { MARK, WORDMARK, ICON } from '../ui/brand.js';
 import { COUNTERS, HELD, MODE, FLAG, VIEW, INPUT_SIZE, encodeInput } from '../net/protocol.js';
-import { createLink } from './link.js'; import { tiltAngle, shape } from './steering.js';
+import { createLink } from './link.js'; import { createFrame } from './frame.js'; import { createMotion, shape, REASON } from './motion.js'; import { createHaptics } from './haptics.js';
+import { PRESETS, ABOUT, FIRST, ARC, html } from './screens.js';
 
-const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)], clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const app = $('#app'), hash = location.hash.slice(1), [hashCode, ...hashOpts] = hash.split('&');
-const SEAT = ['#ff7a3d', '#35c6d6'];
-const load = () => { try { return JSON.parse(localStorage.getItem('hgp.padcfg')) || {}; } catch { return {}; } };
-const cfg = { preset: '', steer: 'touch', sens: 50, dead: 4, haptic: true, centre: 0, swapPedals: false, ...load() };
+const SEAT = ['#ff7a3d', '#35c6d6'], can = 'vibrate' in navigator; app.innerHTML = html;
+const load = () => { try { return JSON.parse(localStorage.getItem('hgp.padcfg')) || {}; } catch { return {}; } }, old = load();
+const cfg = { preset: '', motion: { easy: false, pro: old.steer === 'tilt' }, help: { easy: true, tilt: true, touch: true, pro: false }, sens: 50, dead: 4, curve: 35, centre: 0, autoc: true, haptic: true, power: 1, edges: !can, swapPedals: false, full: true, ...old };
 const save = () => { try { localStorage.setItem('hgp.padcfg', JSON.stringify(cfg)); } catch { /* private mode */ } };
-const tiltPossible = window.isSecureContext && 'DeviceOrientationEvent' in window;
-const PRESETS = ['easy', 'tilt', 'touch', 'pro'];
-if (!tiltPossible) { cfg.steer = 'touch'; if (cfg.preset === 'tilt') cfg.preset = 'touch'; } if (!PRESETS.includes(cfg.preset)) cfg.preset = tiltPossible ? 'tilt' : 'touch';
-/** How this preset steers. */ const steering = () => (cfg.preset === 'pro' ? cfg.steer : cfg.preset === 'tilt' ? 'tilt' : 'touch');
-const ABOUT = { easy: ['Easy', 'The car steers itself. Swipe to change lane, then brake and boost.'], tilt: ['Tilt', 'Turn the phone like a wheel. The throttle is automatic.'], touch: ['Touch', 'Steer with your left thumb. The throttle is automatic.'], pro: ['Pro', 'Your own throttle, brake, gears and DRS.'] };
-const FIRST = { easy: 'Swipe the left side to change lane. Hold Brake or Boost on the right.', tilt: 'Tilt to steer. Hold the left half to brake, the right half to boost.', touch: 'Slide your left thumb to steer. Hold Brake or Boost on the right.', pro: 'Left thumb steers. Right thumb works the throttle and brake.' };
-// Preset drawings: a phone seen from the front, with what each hand does on it.
-const P0 = '<rect x="6" y="9" width="108" height="52" rx="5" fill="#0a1319" stroke="currentColor" stroke-width="2.4"/>', ART = {
-  easy: `${P0}<path d="M52 16h16l20 38H32z" fill="#21343f"/><path d="M57.500 16 48 54M62.500 16 72 54" stroke="#0a1319" stroke-width="2"/><path d="M53 36h14l3.500 12h-21z" fill="#35c6d6"/><path d="m26 28-9 7 9 7M94 28l9 7-9 7" fill="none" stroke="#35c6d6" stroke-width="3.400"/>`,
-  tilt: `<g transform="translate(8 5) scale(.86) rotate(-13 60 35)">${P0}<path d="M12 30h34L36 56H12z" fill="#f0442f"/><path d="M108 30H74l10 26h24z" fill="#35c6d6"/></g><path d="M18 66c12 4 24 5 36 3" fill="none" stroke="#ffc04a" stroke-width="3"/><path d="m16 72-4-9 10-1z" fill="#ffc04a"/>`,
-  touch: `${P0}<path d="M16 42a26 26 0 0 1 38 0" fill="none" stroke="#21343f" stroke-width="5"/><circle cx="41" cy="36" r="7.500" fill="#f5efe4"/><path d="M68 40h17l-5 16H68z" fill="#f0442f"/><path d="M108 24H92L84 56h24z" fill="#35c6d6"/>`,
-  pro: `${P0}<path d="M12 15h20v9H12zM88 15h20v9H88z" fill="#21343f"/><circle cx="28" cy="42" r="10" fill="none" stroke="#f5efe4" stroke-width="3.400"/><path d="M45 46h13v10H45zM61 46h10v10H61z" fill="#ffc04a"/><path d="M77 30h12v26H77z" fill="#f0442f"/><path d="M94 30h14v26H94z" fill="#35c6d6"/>` };
-const art = (k) => `<svg viewBox="0 0 120 74" aria-hidden="true">${ART[k]}</svg>`;
 
-const segs = Array.from({ length: 14 }, (_, i) => `<i class="${i < 6 ? 'a' : i < 11 ? 'b' : 'c'}"></i>`).join('');
-// Steering dial: a shallow arc with the thumb marker riding on it. Geometry in a 300 x 150 box, centre of the arc far below.
-const ARC = 44, RAD = 180, dial = () => { let t = ''; for (let i = -10; i <= 10; i++) { const a = (i / 10) * ARC * Math.PI / 180, r0 = RAD - (i % 5 ? 21 : 26), r1 = RAD - 14, p = (r) => `${(150 + Math.sin(a) * r).toFixed(1)} ${(RAD + 34 - Math.cos(a) * r).toFixed(1)}`; t += `M${p(r0)}L${p(r1)}`; } const e = (s) => `${(150 + s * Math.sin(ARC * Math.PI / 180) * RAD).toFixed(1)} ${(RAD + 34 - Math.cos(ARC * Math.PI / 180) * RAD).toFixed(1)}`; return `<svg class="dial" viewBox="0 0 300 150"><path class="ticks" d="${t}"/><path class="arc" d="M${e(-1)}A${RAD} ${RAD} 0 0 1 ${e(1)}"/><path class="lit" pathLength="2" d="M${e(-1)}A${RAD} ${RAD} 0 0 1 ${e(1)}"/></svg>`; };
-app.innerHTML = `
-<video id="pic" muted playsinline autoplay disablepictureinpicture></video>
-<section id="join" class="panel" hidden>
-  <div class="brand">${MARK}${WORDMARK}</div>
-  <form id="codeform"><label for="code">Room code</label><input id="code" maxlength="6" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text" placeholder="- - - - - -"><button class="primary">Connect</button></form>
-  <p id="joinmsg" role="status">The code is on the Controllers screen of the game.</p>
-</section>
-<section id="gate" class="panel" hidden>
-  <div class="brand">${MARK}${WORDMARK}</div>
-  <div class="gatebody"><div class="seatline"><b id="gateseat">Seat 1</b><span id="gatestate">Connected</span></div>
-    <div class="modes">${PRESETS.map((k) => `<button class="mode" data-preset="${k}">${art(k)}<strong>${ABOUT[k][0]}</strong><span${k === 'tilt' ? ' id="tiltnote"' : ''}>${ABOUT[k][1]}</span></button>`).join('')}</div><p id="gateview"></p></div>
-</section>
-<section id="drive" hidden>
-  <button class="paddle l" data-press="gearDown" aria-label="Gear down"><em>&minus;</em><span>Gear</span></button>
-  <header id="dash"><div class="lights" id="lights">${segs}</div>
-    <div class="read"><div class="cell pos"><b id="dpos">-</b><span id="dtot"></span></div><div class="cell gear"><b id="dgear">N</b></div><div class="cell spd"><b id="dspd">0</b><span id="dunit">km/h</span></div></div>
-    <div class="sub"><span id="dlap"></span><span id="dgap"></span><b id="dflag"></b></div></header>
-  <button class="paddle r" data-press="gearUp" aria-label="Gear up"><em>+</em><span>Gear</span></button>
-  <div id="steer" class="zone" aria-label="Steering">${dial()}<div class="arm"><i class="knob"></i></div><span class="ident"><b id="dnum"></b><span id="dname">Steer</span></span></div>
-  <div id="mid"><div class="wheelbar"><i class="fill"></i><i class="tick"></i></div><button id="boost" class="act" data-press="boost" data-hold="boost"><i class="plate"><i class="ers"></i></i><span>Boost</span></button><button id="drs" class="act" data-press="drs" data-hold="drs"><span>DRS</span></button>
-    <nav id="tools"><button id="stream" data-press="stream" role="switch" aria-label="Streaming View">${ICON.live}<span>Streaming<br>View</span><i class="sw"><i></i></i></button><button data-hold="reset" id="reset" aria-label="Hold to reset the car">${ICON.reset}</button><button data-press="auto" id="auto" aria-label="Auto drive">${ICON.auto}</button><button data-press="camera" id="cam" aria-label="Change camera">${ICON.camera}</button><button data-hold="look" id="look" aria-label="Look back">${ICON.look}</button><button data-press="pause" id="pause" aria-label="Pause">${ICON.pause}</button></nav></div>
-  <div id="lanes" class="zone" aria-label="Lane"><svg viewBox="0 0 300 170"><g><path class="ln" data-l="-1" d="M118 20h18L96 150H22z"/><path class="ln" data-l="0" d="M141 20h18l38 130h-94z"/><path class="ln" data-l="1" d="M164 20h18l96 130h-74z"/></g><path class="ar" d="m34 62-22 20 22 20M266 62l22 20-22 20"/></svg><span>Swipe to change lane</span></div>
-  <div id="brake" class="pedal zone" aria-label="Brake"><i class="plate"><i class="fill"></i></i><span>Brake</span></div>
-  <div id="throttle" class="pedal zone" aria-label="Throttle"><i class="fill"></i><span>Throttle</span></div>
-  <div id="nopic"></div>
-</section>
-<div id="say" role="status"></div>
-<div id="flag" role="status"></div>
-<section id="menu" hidden>
-  <div class="dpad"><button data-press="up" aria-label="Up">${ICON.up}</button><button data-press="left" aria-label="Left">${ICON.left}</button><button data-press="right" aria-label="Right">${ICON.right}</button><button data-press="down" aria-label="Down">${ICON.down}</button><i></i></div>
-  <div class="who">${MARK}<b id="mseat"></b><span id="mname">Move through the menus from here</span></div>
-  <div class="oks"><div class="two"><button data-press="back" class="bk">Back</button><button id="mstream" data-press="stream" role="switch">${ICON.live}<span>Streaming View<small></small></span></button></div><button data-press="ok" class="ok">Select</button></div>
-</section>
-<footer id="bar" hidden><span id="link"><i></i><b></b></span><button id="chip" aria-label="Next control preset"></button><button id="cfgbtn" aria-label="Controller settings">${ICON.gear}</button></footer>
-<section id="sheet" class="panel" hidden><header><h2>Controller settings</h2><button id="sheetclose" aria-label="Close">${ICON.close}</button></header><div class="opts">
-  <div class="row wide"><span>Controls<small id="aboutp"></small></span><div class="seg">${PRESETS.map((k) => `<button data-preset="${k}">${ABOUT[k][0]}</button>`).join('')}</div></div>
-  <div class="row" id="steerrow"><span>Pro steering</span><div class="seg"><button data-steer="touch">Touch</button><button data-steer="tilt">Tilt</button></div></div>
-  <label class="row"><span>Sensitivity<small id="vsens"></small></span><input type="range" id="sens" min="10" max="100"></label>
-  <label class="row"><span>Dead zone<small id="vdead"></small></span><input type="range" id="dead" min="0" max="20"></label>
-  <div class="row"><span>Tilt centre<small>Hold the phone straight, then set</small></span><button id="calib" class="btn">Set centre</button></div>
-  <div class="row"><span>Hands<small>Which hand brakes and boosts</small></span><div class="seg"><button data-swap="0">Right</button><button data-swap="1">Left</button></div></div>
-  <div class="row" id="haprow"><span>Vibration</span><div class="seg"><button data-hap="1">On</button><button data-hap="0">Off</button></div></div>
-  <div class="row"><span>Phone picture<small id="picstat">Off</small></span></div>
-  <div class="row"><span>Full screen</span><button id="fs" class="btn">Toggle</button></div>
-  <div class="row"><span>Leave this seat</span><button id="leave" class="btn warn">Disconnect</button></div></div></section>
-<div id="lost" hidden><b>Reconnecting</b><span>Your seat is held. Keep this page open.</span></div>
-<div id="rotate"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.600"><rect x="20" y="8" width="24" height="44" rx="3" opacity=".35"/><rect x="8" y="24" width="46" height="24" rx="3"/></svg><b>Turn your phone sideways</b></div>`;
+/* ---------- screen, sensors, haptics ---------- */
+let ready = false; // the frame reports its first size before the rest exists
+const motion = createMotion({ angle: () => frame.angle(), onChange: (s) => { sensor(s); } });
+const frame = createFrame(app, { down: () => (motion.state === 'on' ? motion.down : null), onChange: () => { motion.history.length = 0; if (ready) { clearTimeout(sizeT); sizeT = setTimeout(report, 300); paint(); } } });
+/** Does this preset want the phone turned like a wheel, and can it have it? */
+const wants = (k = cfg.preset) => k === 'tilt' || !!cfg.motion[k], steering = () => (wants() && !REASON[motion.state] ? 'tilt' : 'touch');
+if (!PRESETS.includes(cfg.preset)) cfg.preset = motion.possible ? 'tilt' : 'touch';
+let flashed = -1e9; const edgeL = $('#edge .l'), edgeR = $('#edge .r'), edgeAll = $('#edge b');
+const haptics = createHaptics({
+  play: can ? (p) => navigator.vibrate(p) : null,
+  edge({ hue, level, side }) { const t = performance.now(); if (t - flashed < 350) return; flashed = t; for (const [el, off] of [[edgeL, side > 0.35], [edgeR, side < -0.35]]) if (!off) { el.style.setProperty('--hue', `var(--${hue})`); el.animate([{ opacity: 0 }, { opacity: 0.25 + level * 0.45, offset: 0.2 }, { opacity: 0 }], { duration: 240 + level * 220 }); } }, // at most three a second
+  glow(hue, v) { if (hue) edgeAll.style.setProperty('--hue', `var(--${hue})`); edgeAll.style.opacity = v.toFixed(2); },
+});
+const feel = () => haptics.set({ on: cfg.haptic && can, power: cfg.power, edges: cfg.edges });
+const pad = (window.__pad = { video: null }), buzz = () => { if (entered) haptics.tap(); };
 
 const input = { seq: 0, time: 0, rtt: 0, steer: 0, throttle: 0, brake: 0, held: 0, frames: 0, counts: new Uint8Array(COUNTERS.length) };
-let entered = false, mode = -1, seat = 0, tilt = 0, tiltSeen = 0, touchSteer = 0, wake = null, info = {};
-const can = 'vibrate' in navigator; if (!can) $('#haprow').hidden = true;
-const pad = (window.__pad = { video: null }); const buzz = (p) => { if (cfg.haptic && can && entered) navigator.vibrate(p); };
+let entered = false, mode = -1, seat = 0, touchSteer = 0, wake = null, info = {};
 const show = (id, on) => { $(id).hidden = !on; };
 
 /* ---------- link ---------- */
@@ -95,9 +45,9 @@ const link = createLink({
   onTrack(track) { const v = $('#pic'); v.srcObject = new MediaStream([track]); v.play().catch(() => {}); stuckAt = performance.now(); },
   onInfo(d) { if ('say' in d) return say(d.say, d.tone, d.secs); if ('encodeMs' in d) { encodeMs = d.encodeMs; return; } info = d; const c = /^#[0-9a-f]{6}$/i.test(d.color) ? d.color : ''; document.documentElement.style.setProperty('--team', c || SEAT[seat]); $('#dnum').textContent = d.number || ''; $('#dname').textContent = d.driver || 'Steer'; $('#mname').textContent = d.driver ? `${d.driver}, ${d.team}` : 'Move through the menus from here'; },
 });
+let sizeT = 0;
 /** What the game needs to know about this phone. Pixels are always given for landscape. */
-function report() { if (link.state !== 'on') return; const k = Math.min(3, devicePixelRatio || 1), a = Math.round(innerWidth * k), b = Math.round(innerHeight * k); link.sendInfo({ tilt: steering() === 'tilt', preset: cfg.preset, w: Math.max(a, b), h: Math.min(a, b) }); }
-let sizeT = 0; addEventListener('resize', () => { clearTimeout(sizeT); sizeT = setTimeout(report, 300); });
+function report() { if (link.state !== 'on') return; const k = Math.min(3, devicePixelRatio || 1); link.sendInfo({ tilt: steering() === 'tilt', help: !!cfg.help[cfg.preset], preset: cfg.preset, w: Math.round(frame.w * k), h: Math.round(frame.h * k) }); }
 
 /* ---------- picture ---------- */
 let encodeMs = 0, stuckAt = 0, renewed = 0, view = 0, shownAt = -1e9, fps = 0, fpsN = 0, fpsT = performance.now(), delay = 0; const pic = $('#pic');
@@ -122,15 +72,15 @@ function firstTime() { const k = 'hgp.tip.' + cfg.preset; try { if (localStorage
 function layout() {
   const live = link.seat >= 0; document.body.classList.toggle('live', live && entered);
   show('#join', !live); show('#gate', live && !entered); const menu = mode !== MODE.race;
-  show('#drive', live && entered && !menu); show('#menu', live && entered && menu); show('#bar', live && entered);
+  document.body.classList.toggle('menu', menu); show('#drive', live && entered && !menu); show('#menu', live && entered && menu); show('#bar', live && entered);
   show('#lost', live && link.state !== 'on'); if (!live) show('#sheet', false);
-  if (menu) release(); else if (live && entered) firstTime();
+  frame.play(live && entered && !menu); if (menu) release(); else if (live && entered) firstTime();
 }
 /* ---------- press handling: every control captures its own pointer, so any number of fingers work together ---------- */
 const COUNT = Object.fromEntries(COUNTERS.map((k, i) => [k, i]));
 for (const b of $$('[data-press],[data-hold]')) {
   const ids = new Set(), up = (e) => { if (!ids.delete(e.pointerId)) return; if (!ids.size) { b.classList.remove('on'); if (b.dataset.hold) input.held &= ~HELD[b.dataset.hold]; } }; let rep = 0;
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); ids.add(e.pointerId); b.classList.add('on'); buzz(10); const k = COUNT[b.dataset.press]; if (k !== undefined) input.counts[k]++; if (b.dataset.hold) input.held |= HELD[b.dataset.hold];
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); ids.add(e.pointerId); b.classList.add('on'); buzz(); const k = COUNT[b.dataset.press]; if (k !== undefined) input.counts[k]++; if (b.dataset.hold) input.held |= HELD[b.dataset.hold];
     if (['up', 'down', 'left', 'right'].includes(b.dataset.press)) { clearInterval(rep); let n = 0; rep = setInterval(() => { if (!ids.size) return clearInterval(rep); if (++n > 3) { input.counts[k]++; } }, 120); } });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, up); b._release = () => { ids.clear(); b.classList.remove('on'); };
 }
@@ -141,31 +91,32 @@ function zone(el, onMove, onEnd) {
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, end); el._release = () => end();
 }
 function pedal(el, key) {
-  const fill = $('.fill', el); let r = null; const set = (v) => { input[key] = v; fill.style.transform = `scaleY(${v.toFixed(3)})`; };
-  zone(el, (e, first) => { if (first) { r = el.getBoundingClientRect(); buzz(8); } if (cfg.preset !== 'pro') return set(1); set(Math.max(0.12, Math.min(1, (r.bottom - e.clientY - r.height * 0.06) / (r.height * 0.62)))); }, () => set(0)); // the top third is always 100 %
+  const fill = $('.fill', el); let r = null; const set = (v) => { input[key] = v; fill.style.transform = `scaleY(${v.toFixed(3)})`; el.style.setProperty('--v', v.toFixed(3)); };
+  zone(el, (e, first) => { if (first) { r = frame.box(el); buzz(); } if (cfg.preset !== 'pro') return set(1); set(Math.max(0.12, Math.min(1, (r.bottom - frame.at(e).y - r.height * 0.06) / (r.height * 0.62)))); }, () => set(0)); // the top third is always 100 %
 }
 pedal($('#brake'), 'brake'); pedal($('#throttle'), 'throttle');
-{ const el = $('#lanes'); let x0 = 0, done = false; const go = (d) => { done = true; buzz(18); input.counts[COUNT[d < 0 ? 'laneL' : 'laneR']]++; }; zone(el, (e, first) => { if (first) { x0 = e.clientX; done = false; } else if (!done && Math.abs(e.clientX - x0) > 26) go(e.clientX - x0); }, (e) => { if (!done && e?.type === 'pointerup') { const r = el.getBoundingClientRect(), f = (e.clientX - r.left) / r.width; if (f < 0.4) go(-1); else if (f > 0.6) go(1); } }); } // swipe, or tap an arrow
-{ const el = $('#steer'); let x0 = 0, w = 1; zone(el, (e, first) => { if (first) { const r = el.getBoundingClientRect(); w = r.width; const c = r.left + w / 2; x0 = e.clientX + (c - e.clientX) * 0.15; buzz(6); } touchSteer = (e.clientX - x0) / (w * 0.5); }, () => { touchSteer = 0; }); } // centre floats to where the thumb lands
+{ const el = $('#lanes'); let x0 = 0, done = false; const go = (d) => { done = true; buzz(); input.counts[COUNT[d < 0 ? 'laneL' : 'laneR']]++; }; zone(el, (e, first) => { if (first) { x0 = frame.at(e).x; done = false; } else if (!done && Math.abs(frame.at(e).x - x0) > 26) go(frame.at(e).x - x0); }, (e) => { if (!done && e?.type === 'pointerup') { const r = frame.box(el), f = (frame.at(e).x - r.left) / r.width; if (f < 0.4) go(-1); else if (f > 0.6) go(1); } }); } // swipe, or tap an arrow
+{ const el = $('#steer'); let x0 = 0, w = 1; zone(el, (e, first) => { const x = frame.at(e).x; if (first) { const r = frame.box(el); w = r.width; const c = r.left + w / 2; x0 = x + (c - x) * 0.15; buzz(); } touchSteer = (x - x0) / (w * 0.5); }, () => { touchSteer = 0; }); } // centre floats to where the thumb lands
 function release() { for (const z of $$('.zone')) z._release?.(); for (const b of $$('[data-hold]')) b._release(); input.held = 0; touchSteer = 0; }
+frame.busy = () => !!$('.zone.on');
 
-/* ---------- tilt ---------- */
-const angle = () => screen.orientation?.angle ?? ((window.orientation || 0) + 360) % 360;
-const onTilt = (e) => { if (e.beta === null || e.gamma === null) return; tilt = tiltAngle(e.beta, e.gamma, angle()); tiltSeen = performance.now(); };
-async function setSteer(m) {
-  if (m === 'tilt') {
-    if (!tiltPossible) { note('Tilt needs a secure page. Start the game server with --https and scan again.'); m = 'touch'; }
-    else { try { if (DeviceOrientationEvent.requestPermission && (await DeviceOrientationEvent.requestPermission()) !== 'granted') { note('Motion access was declined, so steering stays on touch.'); m = 'touch'; } } catch { m = 'touch'; } }
-    if (m === 'tilt') { removeEventListener('deviceorientation', onTilt); addEventListener('deviceorientation', onTilt); setTimeout(() => { if (steering() === 'tilt' && !tiltSeen) { note('No motion sensor data arrived. Steering is back on touch.'); cfg.steer = 'touch'; if (cfg.preset === 'tilt') cfg.preset = 'touch'; save(); paint(); report(); } }, 1500); }
-  }
-  if (cfg.preset === 'pro') cfg.steer = m; save(); paint(); report(); return m;
-}
+/* ---------- motion steering ---------- */
+let held = null, leanArmed = true, blind = 0; const lean = () => motion.wheel - cfg.centre;
+function recentre(a = motion.steady(250, 40) ?? motion.wheel) { cfg.centre = clamp(a, -60, 60); save(); }
+/** Something changed about the sensors: fall back to touch with the reason, never silently. */
+function sensor(s) { if (!ready) return; if (REASON[s] && entered && wants()) { if (cfg.preset === 'tilt') cfg.preset = 'touch'; else cfg.motion[cfg.preset] = false; note(REASON[s], 7); save(); } paint(); report(); }
+/** Call straight from the tap. Resolves to true when the phone may steer. */
+async function useMotion() { const s = await motion.enable(); if (s !== 'on') { note(REASON[s] || REASON.silent, 7); return false; } setTimeout(() => { const a = motion.steady(400, 20); if (a !== null && Math.abs(a - cfg.centre) > 8 && Math.abs(a) < 40) recentre(a); }, 450); return true; }
 async function setPreset(k) {
-  if (k === 'tilt' && !tiltPossible) { note('Tilt needs a secure page. Start the game server with --https and scan again.'); return false; }
-  release(); const was = cfg.preset; cfg.preset = k; if (steering() === 'tilt' && (await setSteer('tilt')) !== 'tilt' && k === 'tilt') cfg.preset = was === 'tilt' ? 'touch' : was;
-  input.throttle = input.brake = 0; save(); paint(); report(); if (entered && mode === MODE.race) firstTime(); return cfg.preset === k;
+  const need = wants(k), ok = need ? useMotion() : true; release(); input.throttle = input.brake = 0; const was = cfg.preset; if (!need || motion.state === 'on') cfg.preset = k;
+  if (!(await ok)) { if (k === 'tilt') cfg.preset = was === 'tilt' ? 'touch' : was; else { cfg.motion[k] = false; cfg.preset = k; } } else cfg.preset = k;
+  save(); paint(); report(); if (entered && mode === MODE.race) firstTime(); return cfg.preset === k;
 }
-let noteT = 0; function note(t) { const f = $('#flag'); $('#gatestate').textContent = t; f.textContent = t; f.className = 'note show'; clearTimeout(noteT); noteT = setTimeout(() => { f.className = ''; }, 3500); }
+async function setMotion(on) {
+  const k = cfg.preset; if (k === 'tilt' || k === 'touch') return setPreset(on ? 'tilt' : 'touch'); // those two are the same controls, steered differently
+  if (on && !(await useMotion())) on = false; release(); cfg.motion[k] = on; save(); paint(); report(); return on;
+}
+let noteT = 0; function note(t, secs = 3.5) { const f = $('#flag'); $('#gatestate').textContent = t; f.textContent = t; f.className = 'note show'; clearTimeout(noteT); noteT = setTimeout(() => { f.className = ''; }, secs * 1000); }
 
 /* ---------- dash ---------- */
 const last = {}, put = (id, v) => { if (last[id] !== v) { last[id] = v; $(id).textContent = v; } }, cls = (el, c, on) => { const k = c + el.id; if (last[k] !== on) { last[k] = on; el.classList.toggle(c, on); } };
@@ -176,58 +127,73 @@ function viewed() {
   const ind = !!(view & VIEW.individual), on = ind && !!(view & VIEW.streaming); for (const b of [$('#stream'), $('#mstream')]) { b.classList.toggle('open', on); b.classList.toggle('dis', !ind); b.setAttribute('aria-checked', on); } $('#mstream small').textContent = !ind ? 'Needs Individual view' : on ? 'On: the PC shows the broadcast' : 'Off: the PC shows your view';
   gateText(); $('#reset').classList.toggle('need', !!(view & VIEW.stuck));
 }
-let lit = -1, hits = -1, rumT = 0;
+let lit = -1, grid = false;
 function telemetry(t) {
-  if (t.mode !== mode) { mode = t.mode; layout(); } if (t.view !== view) { view = t.view; viewed(); } picture();
+  haptics.frame(t); if (t.mode !== mode) { mode = t.mode; layout(); } if (t.view !== view) { view = t.view; viewed(); } picture();
   if (mode === MODE.race) {
-    const grid = t.lights > 0, n = grid ? Math.round((t.lights / 5) * 14) : Math.round(t.revs * 14), key = n + (grid ? 100 : 0); if (key !== lit) { lit = key; lights.forEach((l, i) => l.classList.toggle('on', i < n)); $('#lights').className = `lights${grid ? ' grid' : ''}${!grid && t.revs > 0.965 ? ' cut' : ''}`; }
+    if (grid && !t.lights && cfg.autoc && steering() === 'tilt' && held !== null && Math.abs(held) < 40) recentre(held); grid = t.lights > 0; const n = grid ? Math.round((t.lights / 5) * 14) : Math.round(t.revs * 14), key = n + (grid ? 100 : 0); if (key !== lit) { lit = key; lights.forEach((l, i) => l.classList.toggle('on', i < n)); $('#lights').className = `lights${grid ? ' grid' : ''}${!grid && t.revs > 0.965 ? ' cut' : ''}`; }
     put('#dgear', t.gear > 0 ? t.gear : t.gear < 0 ? 'R' : 'N'); put('#dspd', t.speed); put('#dunit', t.flags & FLAG.mph ? 'mph' : 'km/h'); put('#dpos', t.position || '-'); put('#dtot', t.total ? `/${t.total}` : ''); put('#dlap', `Lap ${t.lap}/${t.laps}`); put('#dgap', t.lastLap ? `Last ${fmt(t.lastLap)}` : t.gap ? `Ahead ${Math.abs(t.gap).toFixed(1)}s` : '');
     const drs = $('#drs'), b = $('#boost'); cls(drs, 'ready', !!(t.flags & FLAG.drsAvail)); cls(drs, 'open', !!(t.flags & FLAG.drsOpen)); cls(b, 'open', !!(t.flags & FLAG.boost)); cls($('#auto'), 'open', !!(t.flags & FLAG.auto));
     const e = t.ers.toFixed(2); if (last.ers !== e) { last.ers = e; $('#boost').style.setProperty('--e', e); }
-    if (last.lane !== t.lane) { last.lane = t.lane; for (const l of $$('.ln')) l.classList.toggle('on', +l.dataset.l === t.lane); } const av = !!(t.flags & FLAG.drsAvail); if (av && !last.av) buzz([14, 50, 14]); last.av = av;
+    if (last.lane !== t.lane) { last.lane = t.lane; for (const l of $$('.ln')) l.classList.toggle('on', +l.dataset.l === t.lane); }
+    const c = t.cool > 0 ? String(Math.ceil(t.cool)) : ''; if (last.cool !== c) { last.cool = c; if (c) $('#reset').dataset.cool = c; else delete $('#reset').dataset.cool; }
     const f = t.flags & FLAG.wrongWay ? 'Wrong way' : t.flags & FLAG.yellow ? 'Yellow flag' : ''; if (last.flag !== f) { last.flag = f; const el = $('#dflag'); if (f) el.textContent = f; el.className = f ? (f[0] === 'W' ? 'show wrong' : 'show') : ''; }
   }
-  const now = performance.now(); if (hits >= 0 && t.hit !== hits) { buzz(110); rumT = now + 140; } hits = t.hit;
-  if (t.rumble > 0.1 && now > rumT) { rumT = now + 90; buzz(Math.round(10 + t.rumble * 55)); } // short pulses: phones only offer on/off
 }
 /* ---------- 60 Hz send loop ---------- */
-const buf = new ArrayBuffer(INPUT_SIZE), arm = $('#steer .arm'), litArc = $('#steer .lit'), bar = $('.wheelbar .fill'); let shown = 9;
+const buf = new ArrayBuffer(INPUT_SIZE), arm = $('#steer .arm'), litArc = $('#steer .lit'), bar = $('.wheelbar .fill'), ghost = $('#ghost'), outBar = $('.scale .out'); let shown = 9;
+const lock = (tl) => (tl ? 58 - cfg.sens * 0.42 : 1.25 - cfg.sens * 0.0085), aim = (tl) => shape(tl ? lean() : touchSteer, lock(tl), cfg.dead / 100, cfg.curve / 100);
 setInterval(() => {
-  if (link.seat < 0 || document.hidden) return; const tl = steering() === 'tilt', lock = tl ? 58 - cfg.sens * 0.42 : 1.25 - cfg.sens * 0.0085;
-  input.steer = !entered || mode !== MODE.race ? 0 : cfg.preset === 'easy' ? 0 : shape(tl ? tilt - cfg.centre : touchSteer, lock, cfg.dead / 100);
-  input.held = (input.held & ~(HELD.gas | HELD.easy)) | (!entered || mode !== MODE.race ? 0 : cfg.preset === 'easy' ? HELD.easy : cfg.preset === 'pro' ? 0 : HELD.gas);
+  haptics.tick(); if (!$('#sheet').hidden && page === 'steering') preview();
+  if (link.seat < 0 || document.hidden) return; const tl = steering() === 'tilt', race = entered && mode === MODE.race, k = cfg.preset; if (grid && tl) held = motion.steady(500) ?? held; else if (!grid) held = null;
+  if (race && tl && !motion.ready) { if (++blind > 90) { blind = 0; motion.state = 'silent'; sensor('silent'); } } else blind = 0;
+  input.steer = !race || k === 'easy' || (tl && !motion.ready) ? 0 : aim(tl);
+  if (race && k === 'easy' && tl) { const a = lean(), n = lock(true) * 0.42; if (Math.abs(a) < n * 0.5) leanArmed = true; else if (leanArmed && Math.abs(a) > n) { leanArmed = false; input.counts[COUNT[a < 0 ? 'laneL' : 'laneR']]++; buzz(); } }
+  input.held = (input.held & ~(HELD.gas | HELD.easy | HELD.help)) | (!race ? 0 : (k === 'easy' ? HELD.easy : k === 'pro' ? 0 : HELD.gas) | (cfg.help[k] ? HELD.help : 0));
   input.seq = (input.seq + 1) & 0xffff; input.time = performance.now() >>> 0; input.rtt = Math.round(link.rtt); link.sendInput(encodeInput(input, buf));
   if (Math.abs(shown - input.steer) > 0.004) { shown = input.steer; arm.style.transform = `rotate(${(shown * ARC).toFixed(2)}deg)`; const m = Math.abs(shown).toFixed(3); litArc.style.strokeDasharray = `${m} 9`; litArc.style.strokeDashoffset = shown < 0 ? -(1 - m) : -1; bar.style.transform = `scaleX(${shown.toFixed(3)})`; }
 }, 1000 / 60);
-setInterval(() => { if (!entered) return; const ok = link.state === 'on' && link.hostOn && link.quiet() < 1500, el = $('#link'); el.className = !ok ? 'bad' : link.rtt > 60 ? 'slow' : 'good'; $('b', el).textContent = !link.hostOn ? 'Waiting for the game' : !ok ? 'No signal' : `${Math.round(link.rtt)} ms ${link.via === 'rtc' ? 'direct' : 'relay'}`; }, 400);
+setInterval(() => { if (!entered) return; const ok = link.state === 'on' && link.hostOn && link.quiet() < 1500, el = $('#link'); el.className = !ok ? 'bad' : link.rtt > 60 ? 'slow' : 'good'; const t = $('b', el).textContent = !link.hostOn ? 'Waiting for the game' : !ok ? 'No signal' : `${Math.round(link.rtt)} ms ${link.via === 'rtc' ? 'direct' : 'relay'}`; if (!$('#sheet').hidden) { $('#linkstat').textContent = `${t}. ${window.isSecureContext ? 'Secure address' : 'Plain address'}`; $('#lockstat').textContent = !frame.canLock ? 'This browser cannot lock the screen. Held upright, the picture is turned for you, so it is always landscape.' : frame.locked ? 'Locked to landscape while you race.' : 'Locks to landscape while you race, and lets go afterwards.'; } }, 400);
 const neutral = () => { release(); input.throttle = input.brake = input.steer = 0; if (link.seat >= 0) { input.seq = (input.seq + 1) & 0xffff; link.sendInput(encodeInput(input, buf)); } };
-document.addEventListener('visibilitychange', () => { if (document.hidden) neutral(); else keepAwake(); }); addEventListener('pagehide', neutral); addEventListener('blur', () => release());
+document.addEventListener('visibilitychange', () => { if (document.hidden) { neutral(); haptics.quiet(); } else keepAwake(); }); addEventListener('pagehide', neutral); addEventListener('blur', () => release());
 
 /* ---------- system niceties ---------- */
 async function keepAwake() { if (!entered || !navigator.wakeLock || wake) return; try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } catch { wake = null; } }
-async function fullscreen(force) { try { if (document.fullscreenElement && !force) return await document.exitFullscreen(); await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); await screen.orientation?.lock?.('landscape'); } catch { /* unsupported: iPhone Safari */ } }
-for (const t of ['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(t, (e) => { if (!e.target.closest?.('.panel')) e.preventDefault(); }, { passive: false });
+for (const t of ['touchstart', 'touchmove', 'gesturestart', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(t, (e) => { if (!e.target.closest?.('.panel, #bar, #centre, #quick')) e.preventDefault(); }, { passive: false });
 
 /* ---------- settings and entry ---------- */
+let page = 'controls'; const opt = (k) => (k === 'motion' ? steering() === 'tilt' : k === 'help' ? !!cfg.help[cfg.preset] : !!cfg[k]), label = { sens: () => (steering() === 'tilt' ? `Full steering at ${Math.round(lock(true))}\u00b0` : `${cfg.sens} %`), dead: () => `${cfg.dead} %`, curve: () => (cfg.curve < 12 ? 'Straight' : cfg.curve < 60 ? 'Calm in the middle' : 'Very calm in the middle') };
 function paint() {
-  document.body.dataset.steer = steering(); document.body.dataset.preset = cfg.preset; document.body.classList.toggle('arcade', cfg.preset !== 'pro'); $('#chip').textContent = ABOUT[cfg.preset][0]; $('#aboutp').textContent = ABOUT[cfg.preset][1]; $('#steerrow').hidden = cfg.preset !== 'pro'; for (const b of $$('[data-preset]')) b.classList.toggle('sel', b.dataset.preset === cfg.preset); document.body.classList.toggle('swap', cfg.swapPedals);
-  for (const b of $$('.seg [data-steer]')) b.classList.toggle('sel', b.dataset.steer === cfg.steer); for (const b of $$('[data-swap]')) b.classList.toggle('sel', !!+b.dataset.swap === cfg.swapPedals); for (const b of $$('[data-hap]')) b.classList.toggle('sel', !!+b.dataset.hap === cfg.haptic);
-  $('#sens').value = cfg.sens; $('#dead').value = cfg.dead; $('#vsens').textContent = steering() === 'tilt' ? `Full lock at ${Math.round(58 - cfg.sens * 0.42)}°` : `${cfg.sens} %`; $('#vdead').textContent = `${cfg.dead} %`;
-  if (!tiltPossible) { $('#tiltnote').textContent = 'Needs the --https server option'; $$('button[data-steer=tilt], [data-preset=tilt]').forEach((b) => b.classList.add('na')); }
+  const S = steering(), B = document.body; B.dataset.steer = S; B.dataset.preset = cfg.preset; B.classList.toggle('arcade', cfg.preset !== 'pro'); B.classList.toggle('pro', cfg.preset === 'pro'); B.classList.toggle('lean', S === 'tilt'); B.classList.toggle('swap', cfg.swapPedals); $('#chip').textContent = ABOUT[cfg.preset][0]; $('#aboutp').textContent = ABOUT[cfg.preset][1];
+  for (const b of $$('[data-preset]')) if (b !== B) b.classList.toggle('sel', b.dataset.preset === cfg.preset); for (const b of $$('[data-swap]')) b.classList.toggle('sel', !!+b.dataset.swap === cfg.swapPedals); for (const b of $$('[data-power]')) b.classList.toggle('sel', +b.dataset.power === cfg.power);
+  for (const g of $$('[data-opt]')) for (const b of $$('button', g)) b.classList.toggle('sel', !!+b.dataset.v === opt(g.dataset.opt)); for (const e of $$('.slide')) { const k = e.id, f = (cfg[k] - e.dataset.min) / (e.dataset.max - e.dataset.min); e.style.setProperty('--f', f); $('#v' + k).textContent = label[k](); } $('.scale').style.setProperty('--dz', cfg.dead / 100);
+  const why = REASON[motion.state] || (!window.isSecureContext ? REASON.insecure : ''); for (const b of $$('button[data-preset=tilt]')) b.classList.toggle('na', !!why && motion.state !== 'silent'); $('#tiltnote').textContent = why && !window.isSecureContext ? 'Needs the secure code. Scan it on the PC.' : motion.state === 'denied' ? 'Motion access was declined.' : motion.state === 'absent' ? 'No motion sensors here.' : ABOUT.tilt[1];
+  $('#motionnote').textContent = why && steering() !== 'tilt' ? why.split('. ')[0] + '.' : cfg.preset === 'easy' ? 'Lean the phone to change lane' : 'Turn the phone like a wheel'; $('#sensor').textContent = why || (motion.state !== 'on' ? 'Turn on motion to see it here.' : { fused: 'Gyroscope and accelerometer', motion: 'Accelerometer only', orientation: 'Tilt sensor' }[motion.source] || ''); $('#allow').hidden = motion.state === 'on' || !motion.possible; $('#calib').hidden = motion.state !== 'on';
+  if (!can) { $('#hapnote').textContent = 'Not possible here. iPhones do not let web pages vibrate'; $('[data-opt=haptic]').classList.add('na'); for (const b of $$('[data-power]')) b.classList.add('na'); }
+  const q = can ? cfg.haptic : cfg.edges; $('#quick').classList.toggle('open', q); $('#quick').setAttribute('aria-checked', q); $('#quick span').textContent = can ? 'Vibration' : 'Edge pulses'; feel();
 }
-for (const b of $$('.mode')) b.addEventListener('click', async () => { if (b.dataset.preset === 'tilt' && !tiltPossible) return setPreset('tilt'); fullscreen(true); if (!(await setPreset(b.dataset.preset))) return; entered = true; pic.play().catch(() => {}); keepAwake(); buzz(20); layout(); });
-for (const b of $$('.seg [data-preset]')) b.addEventListener('click', () => setPreset(b.dataset.preset));
+function preview() { const on = motion.ready, a = on ? clamp(lean(), -75, 75) : 0, v = on ? shape(a, lock(true), cfg.dead / 100, cfg.curve / 100) : 0; ghost.style.transform = `rotate(${a.toFixed(1)}deg)`; outBar.style.transform = `scaleX(${v.toFixed(3)})`; }
+function turnPage(p) { page = p; for (const b of $$('[data-tab]')) b.classList.toggle('sel', b.dataset.tab === p); for (const e of $$('[data-page]')) e.hidden = e.dataset.page !== p; paint(); }
+/** Plays one sample through the same engine as the race. */
+let demoT = 0; function demo(k) {
+  clearInterval(demoT); haptics.quiet(); const t = { mode: MODE.race, flags: 0, hit: 0, shifts: 0, lights: 0, lap: 1, shiftDir: 1, hitLevel: 0.75, hitSide: 0 }, D = createHaptics({ play: can ? (p) => navigator.vibrate(p) : null, edge: haptics.out.edge, glow: haptics.out.glow }); D.set({ on: cfg.haptic && can, power: cfg.power, edges: cfg.edges }); D.frame(t); let n = 0;
+  const u = { ...t }; if (k === 'hit') u.hit = 1; else if (k === 'up') u.shifts = 1; else if (k === 'boost') u.flags = FLAG.boost; else u[k] = 0.8; demoT = setInterval(() => { if (++n > 65) { clearInterval(demoT); D.quiet(); return; } D.frame(u); D.tick(); }, 16);
+}
+for (const b of $$('.mode')) b.addEventListener('click', async () => { const k = b.dataset.preset, ok = setPreset(k); if (cfg.full) frame.enter(); if (!(await ok)) return; entered = true; pic.play().catch(() => {}); keepAwake(); buzz(); layout(); }); // sensors are asked for first: iPhones only accept that straight from the tap
+for (const b of $$('.seg [data-preset]')) b.addEventListener('click', () => { buzz(); setPreset(b.dataset.preset); });
 for (const b of [$('#stream'), $('#mstream')]) b.addEventListener('pointerdown', () => { if (!(view & VIEW.individual)) note('Streaming View needs Individual view. This game is in Shared view.'); });
-$('#chip').addEventListener('click', async () => { const L = PRESETS.filter((k) => k !== 'tilt' || tiltPossible); await setPreset(L[(L.indexOf(cfg.preset) + 1) % L.length]); buzz(15); });
-for (const b of $$('.seg [data-steer]')) b.addEventListener('click', () => setSteer(b.dataset.steer));
-for (const b of $$('[data-swap]')) b.addEventListener('click', () => { cfg.swapPedals = !!+b.dataset.swap; save(); paint(); }); for (const b of $$('[data-hap]')) b.addEventListener('click', () => { cfg.haptic = !!+b.dataset.hap; save(); paint(); buzz(30); });
-for (const k of ['sens', 'dead']) $(`#${k}`).addEventListener('input', (e) => { cfg[k] = +e.target.value; save(); paint(); });
-$('#calib').addEventListener('click', () => { cfg.centre = Math.max(-25, Math.min(25, tilt)); save(); $('#calib').textContent = `Centre set (${cfg.centre.toFixed(0)}°)`; setTimeout(() => { $('#calib').textContent = 'Set centre'; }, 1600); });
-$('#cfgbtn').addEventListener('click', () => { release(); show('#sheet', true); }); $('#sheetclose').addEventListener('click', () => show('#sheet', false)); $('#fs').addEventListener('click', () => fullscreen(false));
-$('#leave').addEventListener('click', () => { link.leave(); link.seat = -1; entered = false; mode = -1; history.replaceState(null, '', location.pathname); $('#joinmsg').textContent = 'You left the game. Enter a code to join again.'; layout(); });
+$('#chip').addEventListener('click', async () => { buzz(); const L = PRESETS.filter((k) => !wants(k) || (motion.possible && !['denied', 'absent'].includes(motion.state))); await setPreset(L[(L.indexOf(cfg.preset) + 1) % L.length]); });
+for (const g of $$('[data-opt]')) for (const b of $$('button', g)) b.addEventListener('click', async () => { const k = g.dataset.opt, on = !!+b.dataset.v; if (k === 'motion') { await setMotion(on); return buzz(); } if (k === 'help') cfg.help = { ...cfg.help, [cfg.preset]: on }; else cfg[k] = on; save(); paint(); report(); buzz(); });
+for (const b of $$('[data-swap]')) b.addEventListener('click', () => { cfg.swapPedals = !!+b.dataset.swap; save(); paint(); buzz(); }); for (const b of $$('[data-power]')) b.addEventListener('click', () => { cfg.power = +b.dataset.power; save(); paint(); demo('hit'); }); for (const b of $$('[data-test]')) b.addEventListener('click', () => demo(b.dataset.test)); for (const b of $$('[data-tab]')) b.addEventListener('click', () => { buzz(); turnPage(b.dataset.tab); });
+$('#quick').addEventListener('click', () => { const k = can ? 'haptic' : 'edges'; cfg[k] = !cfg[k]; save(); paint(); if (cfg[k]) demo('hit'); });
+for (const e of $$('.slide')) { const k = e.id, a = +e.dataset.min, b = +e.dataset.max; zone(e, (ev) => { const r = frame.box(e); cfg[k] = Math.round(a + (b - a) * clamp((frame.at(ev).x - r.left - 14) / (r.width - 28), 0, 1)); paint(); }, save); }
+for (const b of [$('#calib'), $('#centre')]) b.addEventListener('click', () => { recentre(); buzz(); say('Centre set', 'quiet', 1.2); }); $('#allow').addEventListener('click', async () => { await useMotion(); paint(); });
+$('#cfgbtn').addEventListener('click', () => { release(); turnPage(page); show('#sheet', true); }); $('#sheetclose').addEventListener('click', () => show('#sheet', false)); $('#fs').addEventListener('click', () => { cfg.full = !frame.full(); frame.wantFull = cfg.full; save(); if (cfg.full) frame.enter(); else frame.leave(); });
+$('#leave').addEventListener('click', () => { link.leave(); link.seat = -1; entered = false; mode = -1; haptics.quiet(); document.body.classList.remove('pic'); picOn = false; history.replaceState(null, '', location.pathname); $('#joinmsg').textContent = 'You left the game. Enter a code to join again.'; layout(); });
 $('#codeform').addEventListener('submit', (e) => { e.preventDefault(); const c = $('#code').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); $('#code').value = c; if (c.length === 6) link.join(c); else { $('#joinmsg').textContent = 'The code has six characters.'; $('#joinmsg').className = 'err'; } });
 $('#code').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
-paint(); viewed(); layout();
+for (const b of $$('[data-key]')) b.addEventListener('click', () => { const c = $('#code'); c.value = b.dataset.key ? (c.value + b.dataset.key).slice(0, 6) : c.value.slice(0, -1); if (b.dataset.key && c.value.length === 6) $('#codeform').requestSubmit(); }); // our own keys: the system keyboard would cover a landscape screen
+ready = true; frame.wantFull = cfg.full; turnPage('controls'); viewed(); layout(); motion.early();
 const code = /^[A-Za-z0-9]{6}$/.test(hashCode) ? hashCode.toUpperCase() : link.saved?.code; if (code) { $('#code').value = code; link.join(code); }
-Object.assign(pad, { link, input, cfg, setPreset });
-Object.defineProperties(pad, { mode: { get: () => mode }, tilt: { get: () => tilt }, view: { get: () => view }, picOn: { get: () => picOn } });
+Object.assign(pad, { link, input, cfg, setPreset, setMotion, motion, frame, haptics, recentre });
+Object.defineProperties(pad, { mode: { get: () => mode }, tilt: { get: () => lean() }, view: { get: () => view }, picOn: { get: () => picOn }, steering: { get: steering } });

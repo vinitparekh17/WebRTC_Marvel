@@ -5,7 +5,8 @@ import { createPhones } from './phones.js';
 import { createVideo } from './video.js';
 import { createPilot } from './assist.js';
 import { RESET } from '../physics/index.js';
-import { revFraction, rumbleOf, damageOf, stuck } from './carinfo.js';
+import { revFraction, feelOf, damageOf, stuck } from './carinfo.js';
+import { createHaptics } from '../controller/haptics.js';
 import { visible } from '../ui/dom.js';
 
 // Two sensible halves of one keyboard. Alone, a driver may use either half.
@@ -20,14 +21,14 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), curve = (v, dz) => { con
 
 export function createInput(ctx = {}) {
   const down = new Set(), listeners = new Set();
-  const player = (i) => ({ index: i, kb: 0, pend: { gearUp: 0, gearDown: 0, drs: 0, boost: 0 }, device: 'keyboard', look: false, lost: false, pilot: createPilot(), arcade: false, hold: 0, fired: false, out: { reset: false, steerAngle: undefined, steer: 0, throttle: 0, brake: 0, gearUp: false, gearDown: false, drs: false, boost: false } });
+  const player = (i) => ({ index: i, kb: 0, pend: { gearUp: 0, gearDown: 0, drs: 0, boost: 0 }, device: 'keyboard', look: false, lost: false, pilot: createPilot(), arcade: false, hold: 0, cool: 0, fired: false, out: { reset: false, steerAngle: undefined, steer: 0, throttle: 0, brake: 0, gearUp: false, gearDown: false, drs: false, boost: false } });
   const players = [player(0), player(1)];
   const pads = Array.from({ length: PADS }, () => ({ on: false, id: '', steer: 0, throttle: 0, brake: 0, boost: false, look: false, reset: false, prev: new Uint8Array(24), player: 0, rep: 0, dir: '' }));
   let game = null, versus = false, swap = localStorage.getItem('hgp.swap') === '1', rumbleOn = localStorage.getItem('hgp.rumble') !== '0', tele = 0, padMode = '', epoch = null, wasPaused = false;
   const racing = () => game && game.state === 'race' && !game.session?.attract && !game.paused;
   const nav = (action, p, source) => { for (const f of listeners) f({ action, player: p, source }); };
   const seatPlayer = (seat) => (versus ? (swap ? 1 - seat : seat) : 0);
-  const clearPending = () => { for (const p of players) { p.hold = 0; for (const k of EDGE) p.pend[k] = 0; } };
+  const clearPending = () => { for (const p of players) { p.hold = p.cool = 0; for (const k of EDGE) p.pend[k] = 0; } };
   const carOf = (p) => (game?.session?.attract ? null : game?.players?.[p] || null), arcade = (s) => s.held & (HELD.gas | HELD.easy);
 
   /** A discrete press from any device. */
@@ -86,42 +87,49 @@ export function createInput(ctx = {}) {
   }
   /** Merged controls for one player. Called once per fixed 120 Hz step, so a press is true for exactly one step. */
   function read(id) {
-    const p = players[id === 1 ? 1 : 0], o = p.out; let steer = 0, kbS = 0, thr = 0, brk = 0, boost = false, look = false, gas = false, easy = false, reset = false;
+    const p = players[id === 1 ? 1 : 0], o = p.out; let steer = 0, kbS = 0, thr = 0, brk = 0, boost = false, look = false, gas = false, easy = false, help = false, reset = false;
     const on = (k, a) => k[a].some((c) => down.has(c));
     for (let h = 0; h < 2; h++) if (kbPlayer(h) === p.index) { const k = KEYS[h]; kbS += (on(k, 'right') ? 1 : 0) - (on(k, 'left') ? 1 : 0); if (on(k, 'throttle')) thr = 1; if (on(k, 'brake')) brk = 1; boost ||= on(k, 'boost'); look ||= on(k, 'look'); reset ||= on(k, 'reset'); }
     if (!versus) { boost ||= down.has(SOLO.boost); look ||= down.has(SOLO.look); }
     kbS = clamp(kbS, -1, 1); const rate = (kbS === 0 ? 7 : kbS * p.kb < 0 ? 9 : 3.6) * FIXED_DT; p.kb += clamp(kbS - p.kb, -rate, rate); steer = p.kb; // digital keys ramp like a hand on a wheel
     for (const g of pads) if (g.on && g.player === p.index) { if (Math.abs(g.steer) > Math.abs(steer)) steer = g.steer; thr = Math.max(thr, g.throttle); brk = Math.max(brk, g.brake); boost ||= g.boost; look ||= g.look; reset ||= g.reset; }
-    const now = performance.now();
-    for (const s of phones.seats) if (s.state === 'on' && now - s.last < STALE_MS && seatPlayer(s.index) === p.index) { if (Math.abs(s.steer) > Math.abs(steer)) steer = s.steer; thr = Math.max(thr, s.throttle); brk = Math.max(brk, s.brake); boost ||= !!(s.held & HELD.boost); look ||= !!(s.held & HELD.look); reset ||= !!(s.held & HELD.reset); easy ||= !!(s.held & HELD.easy); gas ||= !!(s.held & HELD.gas); if (arcade(s) || s.throttle > 0.1 || s.brake > 0.1) p.device = 'phone'; }
+    const now = performance.now(); p.phone = false;
+    for (const s of phones.seats) if (s.state === 'on' && now - s.last < STALE_MS && seatPlayer(s.index) === p.index) { if (Math.abs(s.steer) > Math.abs(steer)) steer = s.steer; thr = Math.max(thr, s.throttle); brk = Math.max(brk, s.brake); boost ||= !!(s.held & HELD.boost); look ||= !!(s.held & HELD.look); reset ||= !!(s.held & HELD.reset); easy ||= !!(s.held & HELD.easy); gas ||= !!(s.held & HELD.gas); help ||= !!(s.held & HELD.help); p.phone = true; if (arcade(s) || s.throttle > 0.1 || s.brake > 0.1) p.device = 'phone'; }
     o.steer = steer; o.throttle = thr; o.brake = brk; p.look = look;
     for (const k of EDGE) { o[k] = p.pend[k] > 0; if (o[k]) p.pend[k]--; }
     o.boostHeld = boost; o.steerAngle = undefined; const car = carOf(p.index);
     if (car && !car.assists.autoDrive && !car.finished) { // arcade presets: the throttle is automatic, and in Easy the steering too
-      if (easy && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.easy(car, game.cars, game.track, o, FIXED_DT); else if ((gas || easy) && !thr) o.throttle = brk > 0.05 ? 0 : p.pilot.autoThrottle(car, game.track, car.assists.lift !== false);
+      if (easy && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.easy(car, game.cars, game.track, o, FIXED_DT, help); else if ((gas || easy) && !thr) o.throttle = brk > 0.05 ? 0 : p.pilot.autoThrottle(car, game.track, car.assists.lift !== false);
+      if (!easy && (p.device === 'phone' && p.phone ? help : car.assists.brake) && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.brakeHelp(car, game.track, o, FIXED_DT); // each phone carries its own switch
     }
     // hold to reset: physics times the hold. Once the car has been put back, the button must come up before it counts again.
     if (!reset || !car) { p.fired = false; p.resets = car?.resets; } else if (!p.fired && car.resets !== p.resets) { p.fired = true; p.pilot.reset(); }
-    o.reset = reset && !!car && !p.fired; p.hold = o.reset ? Math.min(1, (car.resetT || 0) / RESET.hold) : 0;
+    o.reset = reset && !!car && !p.fired; p.hold = o.reset ? Math.min(1, (car.resetT || 0) / RESET.hold) : 0; p.cool = o.reset && car.resetCool > 0 ? car.resetCool : 0;
     return o;
   }
-  const T = { mode: 0, seq: 0, echo: 0, hold: 0, gear: 0, speed: 0, revs: 0, position: 0, total: 0, lap: 0, laps: 0, flags: 0, ers: 0, lights: 0, rumble: 0, hit: 0, lastLap: 0, gap: 0, view: 0, lane: 0 };
+  const T = { mode: 0, seq: 0, echo: 0, hold: 0, gear: 0, speed: 0, revs: 0, position: 0, total: 0, lap: 0, laps: 0, flags: 0, ers: 0, lights: 0, hit: 0, hitLevel: 0, hitSide: 0, kerb: 0, gravel: 0, grass: 0, scrape: 0, lock: 0, spin: 0, slow: 0, push: 0, shifts: 0, shiftDir: 0, cool: 0, lastLap: 0, gap: 0, view: 0, lane: 0 };
   function feedback(dt) {
     tele += dt; const due = tele >= 0.045; if (due) tele = 0; T.seq = (T.seq + 1) & 0xffff;
+    for (const p of players) { const F = carOf(p.index)?.feel, k = F ? F.hits * 1000 + F.shifts : 0; p.urgent = k !== p.felt; p.felt = k; } // impacts and gear changes do not wait for the next packet
     for (const s of phones.seats) {
-      if (s.state !== 'on' || !due) continue; const p = seatPlayer(s.index), car = carOf(p), tm = car?.timing, race = game.race;
+      const p = seatPlayer(s.index); if (s.state !== 'on' || !(due || players[p].urgent)) continue; const car = carOf(p), tm = car?.timing, race = game.race;
       T.mode = !car || game.state !== 'race' ? MODE.menu : game.paused ? MODE.paused : car.finished ? MODE.wait : MODE.race;
       if (car) {
         const mph = api.units === 'mph', w = car.wheels; T.gear = car.gear; T.speed = Math.round(Math.abs(car.speed) * (mph ? 2.23694 : 3.6)); T.revs = revFraction(car); T.position = car.position; T.total = game.cars.length; T.lap = Math.max(1, Math.min(race.laps, tm?.lap ?? 1)); T.laps = race.laps; T.ers = car.ers ?? 0; T.lights = race.phase === 'grid' ? race.lights : 0;
         T.flags = (car.drsAvailable ? FLAG.drsAvail : 0) | (car.drs ? FLAG.drsOpen : 0) | (car.boost ? FLAG.boost : 0) | (car.assists.autoDrive ? FLAG.auto : 0) | (race.yellow || race.flag === 'yellow' ? FLAG.yellow : 0) | (car.wrongWay || tm?.wrongWay ? FLAG.wrongWay : 0) | (car.finished ? FLAG.finished : 0) | (mph ? FLAG.mph : 0);
-        const r = rumbleOf(car); T.rumble = rumbleOn && !game.paused ? r.level : 0; if (rumbleOn) T.hit = r.hits & 255; T.lastLap = tm?.lastLap || 0; T.gap = Number.isFinite(tm?.gapAhead) ? tm.gapAhead : 0;
-      } else { T.rumble = 0; T.flags = 0; }
+        feelOf(car, T); T.cool = car.resetCool || 0; T.lastLap = tm?.lastLap || 0; T.gap = Number.isFinite(tm?.gapAhead) ? tm.gapAhead : 0;
+      } else T.flags = 0;
       const S = game.session?.attract ? null : game.session, dmg = car ? damageOf(car) : 0; T.lane = players[p].pilot.lane; T.view = ((S?.display ?? api.display) === 'individual' ? VIEW.individual : 0) | ((S ? S.players[p]?.streaming : api.streaming[p]) ? VIEW.streaming : 0) | (s.video.picture && game.streams.some((v) => v.player === p) ? VIEW.picture : 0) | (car && car.assists.lift !== false ? VIEW.lift : 0) | (car && (stuck(car) || car.wrongWay) ? VIEW.stuck : 0) | (dmg > 1 ? VIEW.damaged : 0) | (versus ? VIEW.duo : 0);
       phones.sendTelemetry(s, T);
       const team = car?.team, info = car ? `${car.driver.name}|${car.driver.number}|${team.name}|${p}` : `|||${p}`; if (s.info !== info || s.infoFor !== s.base) { s.info = info; s.infoFor = s.base; phones.sendInfo(s, { driver: car?.driver.name || '', number: car?.driver.number || 0, color: team ? visible(team) : '', team: team?.name || '', player: p }); }
     }
-    if (due && rumbleOn && racing()) for (const g of pads) if (g.on) { const car = carOf(g.player); if (!car || car.assists.autoDrive) continue; const r = rumbleOf(car), hit = r.hits !== g.hits; g.hits = r.hits; if (hit || r.level > 0.12) navigator.getGamepads()[g.index]?.vibrationActuator?.playEffect?.('dual-rumble', { duration: hit ? 180 : 70, strongMagnitude: hit ? 0.9 : r.level * 0.5, weakMagnitude: r.level * 0.8 })?.catch?.(() => {}); }
+    for (const g of pads) { // the same events as on the phones, as motor strength
+      const car = g.on && rumbleOn ? carOf(g.player) : null; if (!car && !g.feel) continue; g.feel ||= createHaptics({ play: (ms, e) => motors(g, ms, e) }); g.feel.set({ on: rumbleOn });
+      if (car) { const t = (g.t ||= {}); feelOf(car, t); t.mode = !racing() ? MODE.paused : car.finished ? MODE.wait : MODE.race; t.flags = (car.drsAvailable ? FLAG.drsAvail : 0) | (car.drs ? FLAG.drsOpen : 0) | (car.boost ? FLAG.boost : 0) | (car.assists.autoDrive ? FLAG.auto : 0) | (car.finished ? FLAG.finished : 0); t.lights = game.race.phase === 'grid' ? game.race.lights : 0; t.lap = car.timing?.lap ?? 1; g.feel.frame(t); } else g.feel.quiet();
+      g.feel.tick();
+    }
   }
+  const motors = (g, ms, e) => { const m = navigator.getGamepads()[g.index]?.vibrationActuator; if (!ms) return m?.reset?.()?.catch?.(() => {}); m?.playEffect?.('dual-rumble', { duration: Math.max(40, typeof ms === 'number' ? ms * 2 : ms.reduce((a, b) => a + b, 0)), strongMagnitude: clamp(e.heavy * e.level, 0, 1), weakMagnitude: clamp((1 - e.heavy * 0.6) * e.level, 0, 1) })?.catch?.(() => {}); };
   const api = {
     phones, players, pads, read, display: 'shared', streaming: [false, false], units: 'kph', seatPlayer, clearPending,
     get versus() { return versus; }, get swap() { return swap; },

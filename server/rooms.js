@@ -40,6 +40,7 @@ export function createRooms({ padUrls, originAllowed, secure = () => false }) {
   const beat = setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, LIMITS.heartbeat); beat.unref?.();
 
   const newCode = () => { for (;;) { let c = ''; for (let i = 0; i < 6; i++) c += ALPHABET[randomInt(32)]; if (!rooms.has(c)) return c; } };
+  const links = (code, safe) => padUrls(code, safe).map((url) => ({ url, qr: qrOf(url) }));
   const closeRoom = (room, why) => { clearTimeout(room.timer); rooms.delete(room.code); for (const s of room.seats) if (s?.ws) { send(s.ws, { t: 'error', e: why }); s.ws.close(1000); } };
   const seatList = (room) => room.seats.map((s) => (s ? (s.ws ? 'on' : 'lost') : 'free'));
 
@@ -52,7 +53,7 @@ export function createRooms({ padUrls, originAllowed, secure = () => false }) {
       room = { code: newCode(), secret: secret(), seats: Array(LIMITS.seats).fill(null), host: null, timer: null }; rooms.set(room.code, room);
     }
     room.host = ws; ws.ctx.role = 'host'; ws.ctx.room = room;
-    send(ws, { t: 'room', code: room.code, secret: room.secret, secure: secure(), pads: padUrls(room.code).map((url) => ({ url, qr: qrOf(url) })), seats: seatList(room) });
+    send(ws, { t: 'room', code: room.code, secret: room.secret, secure: secure(), pads: links(room.code), plain: links(room.code, false), seats: seatList(room) });
     room.seats.forEach((s) => send(s?.ws, { t: 'host', on: true }));
   }
   function join(ws, m) {

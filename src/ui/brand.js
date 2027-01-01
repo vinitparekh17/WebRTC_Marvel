@@ -3,6 +3,8 @@ export const MARK = `<svg class="mark" viewBox="0 0 72 40" aria-hidden="true"><p
 export const WORDMARK = `<span class="wordmark" role="img" aria-label="Halcyon GP">Halcyon<b>GP</b></span>`;
 const svg = (d, extra = '') => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" ${extra}>${d}</svg>`;
 export const ICON = {
+  centre: svg('<path d="M12 4v6M12 14v6M4.500 12h5M14.500 12h5"/><circle cx="12" cy="12" r="2.600"/>'),
+  buzz: svg('<rect x="8" y="4" width="8" height="16" rx="1.500"/><path d="M4.500 8v8M1.500 10v4M19.500 8v8M22.500 10v4"/>'),
   camera: svg('<path d="M3 7.5h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="3.6"/>'),
   look: svg('<path d="M9 5 4 10l5 5"/><path d="M4 10h10a6 6 0 0 1 6 6v3"/>'),
   auto: svg('<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="2.4"/><path d="M3.6 10.5c5-1 6-1 8.4-1s3.4 0 8.4 1M12 14.4v6"/>'),

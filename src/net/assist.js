@@ -26,8 +26,8 @@ export function createPilot() {
     const over = v - t; let b = 0; if (over > 0.4) b = clamp(0.25 + over * 0.16, 0, 1) * (1 - 0.35 * Math.min(1, Math.abs(car.steer))); pilot.brk += clamp(b - pilot.brk, -dt * 9, dt * 7);
     if (pilot.brk > 0.04) { o.brake = Math.max(o.brake, pilot.brk); o.throttle = 0; } else if (over > -2.5) o.throttle = Math.min(o.throttle, clamp(0.3 - over * 0.28, 0, 1));
   }
-  /** Steers, throttles and brakes into `o`. The player's own brake only adds to it. */
-  function easy(car, cars, track, o, dt) {
+  /** Steers, throttles and, with `help`, brakes into `o`. The player's own brake only adds to it. */
+  function easy(car, cars, track, o, dt, help = true) {
     setup(car); const L = getLines(track), N = track.N, v = car.speed, pos = ((car.s / track.length) * N + v * 0.016 / (track.length / N) + N) % N, i = Math.floor(pos), f = pos - i;
     pilot.w += clamp(pilot.lane - pilot.w, -dt * 0.9, dt * 0.9);
     const w = pilot.w, aw = Math.abs(w), R = L.race, S = w < 0 ? L.left : L.right, at = (a, n = i) => a[n] + (a[(n + 1) % N] - a[n]) * f, mix = (k, n) => at(R[k], n) + (at(S[k], n) - at(R[k], n)) * aw, ang = (A) => A.psi[i] + wrap(A.psi[(i + 1) % N] - A.psi[i]) * f;
@@ -40,7 +40,7 @@ export function createPilot() {
     let vT = mix('vb') * 0.915 * (1 - 0.05 * (car.tyreWear || 0) - 0.05 * (car.damage || 0)); const vN = mix('vb', (i + Math.round(v * 0.05)) % N) * 0.915;
     for (const c of cars) { if (c === car || c.ghost > 0) continue; let g = c.s - car.s; if (g < -track.length / 2) g += track.length; if (g > 1 && g < 60 && Math.abs(c.lateral - car.lateral) < 2.2) vT = Math.min(vT, c.speed + (g - 6.5 - v * 0.05) * 1.1); }
     const dv = vT - v, slope = clamp((vT - vN) * 10, 0, 60); let thr = clamp(0.3 + dv * 0.5 + v * v * 6e-5, 0, 1), brk = 0;
-    if (dv < 0.3 && (slope > 6 || dv < -0.8)) { const need = slope + clamp(-dv, -1, 9) * 7 - 2 - (P.drag * v * v) / P.mass; brk = clamp((need / 48) * (1 + 12 / Math.max(12, v)), 0, 1); if (brk > 0.03) thr = 0; else brk = 0; }
+    if (dv < 0.3 && (slope > 6 || dv < -0.8)) { const need = slope + clamp(-dv, -1, 9) * 7 - 2 - (P.drag * v * v) / P.mass; brk = clamp((need / 48) * (1 + 12 / Math.max(12, v)), 0, 1); if (brk > 0.03) thr = 0; else brk = 0; } if (!help) brk = 0;
     if (car.wheelsOff > 1 && v > 15) thr = Math.min(thr, 0.55); if (Math.abs(car.betaR) > 0.2 && v > 8) thr *= 0.35;
     const he = car.headingError; if (Math.abs(he) > 1 && v < 16) { d = clamp(-he, -1, 1) * 0.4; thr = v < 7 ? 0.5 : 0.1; brk = car.forwardSpeed < -1 ? 0.6 : 0; } else if (Math.abs(he) > 1.2) { thr = 0; brk = 0.7; }
     o.steerAngle = d; o.steer = clamp(-al * 6 - 7 * mix('curv'), -1, 1); o.brake = Math.max(o.brake, brk); o.throttle = o.brake > 0.05 ? 0 : thr;

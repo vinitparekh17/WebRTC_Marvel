@@ -71,3 +71,8 @@ html { font-size: clamp(7px, min(calc(100vw / 128), calc(100vh / 72)), 34px); }
 @media (prefers-reduced-motion: reduce) { .screen, .toast, .loader, .veil { transition-duration: .01s; } .count .pop { animation: none; } }
 #ui:has(.menus > .screen) .huds { opacity: 0; } .huds { transition: opacity .2s; }
 .controllers .seats { margin: 1.8rem 0 1.2rem; gap: .6rem; } .controllers .seat { min-height: 5.4rem; padding-block: .5rem; } .controllers .actions { margin-top: 1.4rem; } .controllers .fine { margin-top: 1rem !important; }
+
+/* pairing: the one-time certificate warning, step by step */
+.how .cert dl { flex-basis: 100%; display: grid; grid-template-columns: auto 1fr; gap: .5rem 1.6rem; margin: .1rem 0 .3rem 2.5rem; font-size: 1.55rem; align-items: center; } .how .cert > span { flex-basis: 100%; margin-left: 2.5rem; font-size: 1.5rem; } .how dt { color: var(--dim); } .how dd { margin: 0; display: flex; gap: 2.2rem; } .how dd b { position: relative; font-weight: 640; background: var(--ink-3); padding: .25rem .9rem; border-radius: .2rem; } .how dd b + b::before { content: ''; position: absolute; left: -1.6rem; top: 50%; width: .8rem; height: .8rem; margin-top: -.4rem; border: solid var(--orange); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.qrwrap #plain { margin-top: 1rem; width: 100%; } .qrwrap .fine { margin-top: .8rem !important; }
+.controllers .seats { grid-template-columns: 1fr 1fr; } .controllers .seats .kb { grid-column: 1 / -1; } .controllers .seat .meter { width: 11rem; } .controllers .how { gap: .6rem; }

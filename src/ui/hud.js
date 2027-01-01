@@ -24,7 +24,7 @@ export function createHud({ root, track, view, game, prefs, split }) {
   const lamps = [0, 1, 2, 3, 4].map(() => T('i')), gantry = T('div.gantry', null, lamps), notice = T('div.notice'), flag = T('div.flag'), wrong = T('div.wrong', null, 'Wrong way'), big = T('div.big'), badge = T('div.badge', null, h('b', null, 'Auto drive'), T('span'));
   const mapC = h('canvas.map'), dashC = h('canvas.dash'); const m2 = mapC.getContext('2d'), d2 = dashC.getContext('2d'); let base = null, shape = null, scale = 0;
   /* driving tips and the hold-to-reset ring */
-  const foot = T('div.skip'), card = T('div.coach'), tip = T('div.tip'), ring = T('div.hold', { svg: '<svg viewBox="0 0 40 40"><circle class="b" cx="20" cy="20" r="16"/><circle class="f" pathLength="1" cx="20" cy="20" r="16"/></svg>' }, T('span', null, 'Reset')); let cardKind = null, dmg = 0;
+  const foot = T('div.skip'), card = T('div.coach'), tip = T('div.tip'), ring = T('div.hold', { svg: '<svg viewBox="0 0 40 40"><circle class="b" cx="20" cy="20" r="16"/><circle class="f" pathLength="1" cx="20" cy="20" r="16"/></svg>' }, T('span', null, 'Reset')), ringText = ring.lastChild; let cardKind = null, dmg = 0;
   el.append(tl, tr, mapC, dashC, h('div.tc', null, gantry, flag, notice), wrong, big, foot, badge, card, tip, ring); root.append(el);
 
   let autoT = 0, autoWas = false, prevLap = 1, prevBest = 0, lapDelta = NaN, u = 1, slow = 9, noticeT = 0, queue = [], lastLapSeen = me.lastLap || 0, holdT = 0, goT = 0, wasGrid = race.phase === 'grid', bigT = 0;
@@ -83,7 +83,7 @@ export function createHud({ root, track, view, game, prefs, split }) {
     /** c: this player's coach. */
     coach(c) {
       const g = c.grid; if (g !== cardKind) { cardKind = g; if (g) card.replaceChildren(h('b', null, g.name), ...g.grid.map(([k, w]) => h('div', null, h('kbd', null, k), h('span', null, w))), h('small', null, 'H hides driving tips')); } cls(card, 'show', !!g);
-      const t = c.alert || c.tip; if (t) put(tip, t); const k = game.input.players[view.player]?.hold || 0; cls(tip, 'show', !!t && k < 0.05); cls(tip, 'urgent', !!c.alert); cls(ring, 'show', k > 0.05); if (k > 0) ring.style.setProperty('--k', k.toFixed(3));
+      const t = c.alert || c.tip; if (t) put(tip, t); const me = game.input.players[view.player], cool = me?.cool || 0, k = cool ? cool / 8 : me?.hold || 0; put(ringText, cool ? `Wait ${Math.ceil(cool)}` : 'Reset'); cls(ring, 'cool', !!cool); cls(tip, 'show', !!t && k < 0.05); cls(tip, 'urgent', !!c.alert); cls(ring, 'show', k > 0.05); if (k > 0) ring.style.setProperty('--k', k.toFixed(3));
       const d = damageOf(car); if (d !== dmg) { if (d > dmg) say(DAMAGE[d], d > 2 ? 'red' : 'amber', 3); dmg = d; }
     },
     big(text, sub, t = 3) { big.replaceChildren(h('b', null, text), sub ? h('span', null, sub) : ''); big.classList.add('show'); bigT = t; },

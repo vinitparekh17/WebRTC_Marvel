@@ -1,11 +1,11 @@
 // Host side of the phone link: signalling, one RTCPeerConnection per seat, relay fallback, stale-packet safety.
 import { hastenStart } from './video.js';
-import { COUNTERS, INPUT_SIZE, STALE_MS, decodeInput, encodeTelemetry, newer } from './protocol.js';
+import { COUNTERS, INPUT_SIZE, TELEMETRY_SIZE, STALE_MS, decodeInput, encodeTelemetry, newer } from './protocol.js';
 
 export const SEAT_COLORS = ['#ff7a3d', '#35c6d6'];
 const KEY = 'hgp.room', PRESETS = ['easy', 'tilt', 'touch', 'pro'], noVideo = () => ({ sender: null, feed: null, picture: false, seen: -1, at: 0, ok: 0, sent: 0, since: 0, cool: 0, fails: 0, encode: 0, stat: null, out: null });
 export function createPhones({ onPress, onChange }) {
-  const seats = [0, 1].map((i) => ({ index: i, state: 'free', color: SEAT_COLORS[i], link: 'none', rtt: 0, last: -1e9, seq: -1, held: 0, steer: 0, throttle: 0, brake: 0, tilt: false, preset: '', screen: [0, 0], frames: 0, video: noVideo(), pc: null, dc: null, ice: [], base: null, packets: 0, via: { rtc: 0, relay: 0 }, buf: new ArrayBuffer(32) }));
+  const seats = [0, 1].map((i) => ({ index: i, state: 'free', color: SEAT_COLORS[i], link: 'none', rtt: 0, last: -1e9, seq: -1, held: 0, steer: 0, throttle: 0, brake: 0, tilt: false, help: false, preset: '', screen: [0, 0], frames: 0, video: noVideo(), pc: null, dc: null, ice: [], base: null, packets: 0, via: { rtc: 0, relay: 0 }, buf: new ArrayBuffer(TELEMETRY_SIZE) }));
   const api = { seats, room: null, status: 'connecting', restart: connect, fresh: (s) => s.state === 'on' && performance.now() - s.last < STALE_MS, sendTelemetry, sendInfo, kick: (i) => send({ t: 'kick', seat: i }) };
   let ws = null, retry = 0, timer = 0;
   const scratch = { counts: new Uint8Array(COUNTERS.length) };
@@ -44,10 +44,10 @@ export function createPhones({ onPress, onChange }) {
   function onMessage(e) {
     if (e.data instanceof ArrayBuffer) { const seat = seats[new Uint8Array(e.data, 0, 1)[0]]; if (seat?.state === 'on') packet(seat, e.data, 1, 'relay'); return; }
     const m = JSON.parse(e.data);
-    if (m.t === 'room') { api.room = { code: m.code, pads: m.pads, secure: m.secure }; api.status = 'ready'; retry = 0; try { sessionStorage.setItem(KEY, JSON.stringify({ code: m.code, secret: m.secret })); } catch { /* private mode */ } m.seats.forEach((st, i) => setSeat(i, st)); changed(); }
+    if (m.t === 'room') { api.room = { code: m.code, pads: m.pads, plain: m.plain || [], secure: m.secure }; api.status = 'ready'; retry = 0; try { sessionStorage.setItem(KEY, JSON.stringify({ code: m.code, secret: m.secret })); } catch { /* private mode */ } m.seats.forEach((st, i) => setSeat(i, st)); changed(); }
     else if (m.t === 'seat') { if (m.state === 'on') reset(seats[m.seat]); if (seats[m.seat].state === 'on' && m.state === 'on') seats[m.seat].state = 'lost'; setSeat(m.seat, m.state); }
     else if (m.t === 'sig') signal(seats[m.seat], m.d);
-    else if (m.t === 'msg') { const s = seats[m.seat], d = m.d, px = (v) => Math.max(0, Math.min(4096, +v || 0)); if ('tilt' in d) s.tilt = !!d.tilt; if (PRESETS.includes(d.preset)) s.preset = d.preset; if (d.w > d.h && d.h > 100) s.screen = [px(d.w), px(d.h)]; changed(); }
+    else if (m.t === 'msg') { const s = seats[m.seat], d = m.d, px = (v) => Math.max(0, Math.min(4096, +v || 0)); if ('tilt' in d) s.tilt = !!d.tilt; if ('help' in d) s.help = !!d.help; if (PRESETS.includes(d.preset)) s.preset = d.preset; if (d.w > d.h && d.h > 100) s.screen = [px(d.w), px(d.h)]; changed(); }
     else if (m.t === 'error') { api.status = m.e === 'replaced' ? 'replaced' : 'error'; changed(); }
   }
   async function connect() {
