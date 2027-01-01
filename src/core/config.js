@@ -4,7 +4,7 @@ export const TEAMS = [
   { id: 'nordlys', name: 'Nordlys Racing', colors: ['#0b1f4b', '#38e1c6', '#e9f1ff'], sponsor: 'FJORDNET' },
   { id: 'kestrel', name: 'Kestrel Works', colors: ['#0f5c3f', '#e8d9a8', '#ff6a13'], sponsor: 'BRAMWICKE' },
   { id: 'voltaic', name: 'Voltaic GP', colors: ['#14161a', '#e6ff2a', '#8b93a1'], sponsor: 'OHMAREL' },
-  { id: 'mistral', name: 'Mistral Racing', colors: ['#5a3fc0', '#f3efe6', '#ff9a62'], sponsor: 'CIMELINE' },
+  { id: 'mistral', name: 'Mistral Racing', colors: ['#5a3fc0', '#f3efe6', '#ff9a62'], sponsor: 'CIMARVALE' },
   { id: 'tanuki', name: 'Tanuki Engineering', colors: ['#d9a11e', '#22305c', '#f0e6d0'], sponsor: 'KOMORUVA' },
 ];
 export const DRIVERS = [ // [name, short, team index, number, skill 0..1, aggression 0..1]

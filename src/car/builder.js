@@ -115,12 +115,12 @@ export class Builder {
     this.patch(name, prof.length, seg + 1, (i, j, v) => { const a = (j / seg) * TAU, [x, r] = prof[i]; v.x = c[0] + x; v.y = c[1] + Math.sin(a) * r; v.z = c[2] + Math.cos(a) * r; if (o.uv) o.uv(v, j / seg, i, len[i] / len[len.length - 1], a, r); }, o);
   }
   /** Rounded lip and blind duct from a closed 3D loop lying roughly in an XY plane; dir = depth direction along z. */
-  duct(name, loop, { lip = 0.008, depth = 0.25, shrink = 0.5, dz = -1, dark = '#050506', lipName, steps = 5, drop = 0 }, o = {}) {
+  duct(name, loop, { lip = 0.008, depth = 0.25, shrink = 0.5, dz = -1, dark = '#050506', core = 0, lipName, steps = 5, drop = 0 }, o = {}) {
     const n = loop.length; let cx = 0, cy = 0; for (const p of loop) { cx += p[0] / n; cy += p[1] / n; }
     const nrm = loop.map((p, i) => { const a = loop[(i + n - 1) % n], b = loop[(i + 1) % n]; let x = -(b[1] - a[1]), y = b[0] - a[0]; const l = Math.hypot(x, y) || 1; x /= l; y /= l; if (x * (cx - p[0]) + y * (cy - p[1]) < 0) { x = -x; y = -y; } return [x, y]; });
     this.patch(lipName || name, steps + 1, n + 1, (i, j, v) => { const a = (i / steps) * Math.PI, p = loop[j % n], q = nrm[j % n], d = lip * (1 - Math.cos(a)); v.x = p[0] + q[0] * d; v.y = p[1] + q[1] * d; v.z = p[2] - dz * lip * 1.3 * Math.sin(a); if (o.uv) o.uv(v, j / n, i / steps); }, { ...o, face: [0, 0, -dz], ...(o.lip || {}) });
-    this.patch(name, 5, n + 1, (i, j, v) => { const t = i / 4, p = loop[j % n], q = nrm[j % n], k = 1 - (1 - shrink) * smooth(0, 1, t); const x = p[0] + q[0] * lip * 2, y = p[1] + q[1] * lip * 2; v.x = cx + (x - cx) * k; v.y = cy + (y - cy) * k - drop * t; v.z = p[2] + dz * depth * t; }, { ...o, uv: undefined, inward: true, color: dark, rough: 0.9, metal: 0 });
-    this.patch(name, 2, n + 1, (i, j, v) => { const p = loop[j % n]; const k = i ? 0 : shrink; v.x = cx + (p[0] - cx) * k; v.y = cy + (p[1] - cy) * k - drop; v.z = p[2] + dz * depth; }, { ...o, uv: undefined, face: [0, 0, -dz], color: '#020202', rough: 1, metal: 0 });
+    this.patch(name, 5, n + 1, (i, j, v) => { const t = i / 4, p = loop[j % n], q = nrm[j % n], k = 1 - (1 - shrink) * smooth(0, 1, t); const x = p[0] + q[0] * lip * 2, y = p[1] + q[1] * lip * 2; v.x = cx + (x - cx) * k; v.y = cy + (y - cy) * k - drop * t; v.z = p[2] + dz * depth * t; }, { ...o, uv: undefined, inward: true, color: dark, rough: 0.9, metal: 0, glow: core ? 30 : 0 });
+    this.patch(name, 2, n + 1, (i, j, v) => { const p = loop[j % n]; const k = i ? 0 : shrink; v.x = cx + (p[0] - cx) * k; v.y = cy + (p[1] - cy) * k - drop; v.z = p[2] + dz * depth; }, { ...o, uv: undefined, face: [0, 0, -dz], ...(core ? { color: '#8c8f96', rough: 0.5, glow: core } : { color: '#020202', rough: 1 }), metal: 0 });
   }
   tris() { let t = 0; for (const k in this.ch) t += this.ch[k].idx.length / 3; return t; }
   /** Vertex ambient occlusion from a coarse voxelisation of everything built so far. */
