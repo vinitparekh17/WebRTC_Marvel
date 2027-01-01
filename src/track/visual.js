@@ -13,7 +13,7 @@ import { createFoliage } from './foliage.js';
 export function createTrackVisuals(ctx) {
   const { track, scene, renderer, quality } = ctx, line = rubberLine(track), tex = bakeAll(renderer, quality);
   createSurface(ctx, line, tex);
-  const atlas = createSigns(ctx, tex.aniso), mats = createPropMaterials(tex, atlas), small = new Chunks(track, 30), C = { prop: new Chunks(track, 16, false, small), wall: new Chunks(track, 18, false, small), sign: new Chunks(track, 9, true), glass: new Chunks(track, 6, true), fence: new Chunks(track, 12, true) }, flags = new Flags(), crowd = createCrowd(ctx, tex);
+  const atlas = createSigns(ctx, tex.aniso), mats = createPropMaterials(tex, atlas), small = new Chunks(track, 30), C = { prop: new Chunks(track, 12, false, small), wall: new Chunks(track, 13, false, small), sign: new Chunks(track, 9, true), glass: new Chunks(track, 6, true), fence: new Chunks(track, 12, true) }, flags = new Flags(), crowd = createCrowd(ctx, tex);
   const bar = createBarriers(ctx, line, C, atlas, mats);
   const st = createStructures(ctx, line, C, atlas, mats, crowd, flags);
   const fine = small.mount(scene, mats.prop, { name: 'fine', cast: false }).map((m) => ({ hi: m, c: m.geometry.boundingSphere.center, r: m.geometry.boundingSphere.radius, d: quality.name === 'low' ? 40 : 95 })), lods = [...fine, ...bar.lods];
