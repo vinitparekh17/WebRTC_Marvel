@@ -47,7 +47,8 @@ float hgpSunShadow(){
 #endif
 `;
 export function installChunks(atmo) {
-  const C = THREE.ShaderChunk; if (C.__hgp) return; // HGP_CAR is set on car materials by casters.js; alpha 0 tags their pixels for the velocity pass
+  const C = THREE.ShaderChunk; if (C.__hgp) return; C.map_fragment = C.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, HGP_BIAS )'); C.map_pars_fragment += '\n#ifdef HGP_CAR\n#define HGP_BIAS -0.7\n#else\n#define HGP_BIAS 0.0\n#endif\n'; // the temporal resolve supersamples, so liveries can read sharper mips
+  // HGP_CAR is set on car materials by casters.js; alpha 0 tags their pixels for the velocity pass
   C.opaque_fragment += '\n#ifdef HGP_CAR\n\tgl_FragColor.a = 0.0;\n#endif\n'; Object.defineProperty(C, '__hgp', { value: true, enumerable: false });
   C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(/#endif\s*$/, SHADOW + '\n#endif\n');
   // Sun = directional light 0; lights 1..CASCADES-1 only carry the outer shadow cascades and emit nothing.

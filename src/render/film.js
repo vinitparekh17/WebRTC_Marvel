@@ -1,44 +1,75 @@
 // Broadcast camera work: turns "film these cars like this" into camera motion. Used by the tv mode of a player's rig and by the race director.
 // Kinds: side (trackside, panning and zooming), heli, track (camera car running alongside), board / rear (onboard forward / looking back), crane (along the grid).
+// The loop is closed: every frame the boxes of the named cars are projected, the lens is opened at once if one would leave the safe area, and the shot
+// reports what it cannot hold (st.dropRival, st.lost, st.small, st.crowded, st.hidden), so the director can change the caption or cut.
 import * as THREE from 'three';
 import { getTvStations } from './tvcams.js';
 const { clamp, lerp, degToRad, radToDeg } = THREE.MathUtils, damp = (r, dt) => 1 - Math.exp(-r * dt), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-export function createFilm({ view, track, setFov, onboard, keepOut, wobble }) {
-  const cam = view.camera, L = track.length, stations = getTvStations(track), pos = new THREE.Vector3(), aim = new THREE.Vector3(), tgt = new THREE.Vector3(), last = new THREE.Vector3(), v = new THREE.Vector3(), sep = new THREE.Vector3(), w = new THREE.Vector3(), pt = {};
-  const st = { kind: 'side', car: null, rival: null, t: 0, n: 0, fresh: true, fov: 30, side: 1, fill: 0.5, station: null, done: false, blocked: 0, rel: 0, lat: 0, high: false };
-  const gapS = (a, b) => { const d = (((a - b) % L) + L) % L; return d > L / 2 ? d - L : d; }, hash = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+export const SAFE = 0.9, MIN_MAIN = 0.09, MIN_RIVAL = 0.05;
+const CX = [-1, 1], CY = [0, 1.0], CZ = [-2.75, 2.75], P = new THREE.Vector3(), AX = new THREE.Vector3(), AY = new THREE.Vector3(), AZ = new THREE.Vector3(), FX = new THREE.Vector3(), FY = new THREE.Vector3(), FZ = new THREE.Vector3();
+/** Box of a car as tangents from the camera axis (independent of the lens): out = {x0,x1,y0,y1,z}. Returns false when any of it is behind the camera. */
+export function carBox(cam, car, out) {
+  FX.setFromMatrixColumn(cam.matrixWorld, 0); FY.setFromMatrixColumn(cam.matrixWorld, 1); FZ.setFromMatrixColumn(cam.matrixWorld, 2); const q = car.renderQuat; AX.set(1, 0, 0).applyQuaternion(q); AY.set(0, 1, 0).applyQuaternion(q); AZ.set(0, 0, 1).applyQuaternion(q); out.x0 = out.y0 = 1e9; out.x1 = out.y1 = -1e9; out.z = 1e9;
+  for (let i = 0; i < 8; i++) { P.subVectors(car.renderPos, cam.position).addScaledVector(AX, CX[i & 1]).addScaledVector(AY, CY[(i >> 1) & 1]).addScaledVector(AZ, CZ[i >> 2]); const z = -P.dot(FZ); if (z < 0.3) return false; const x = P.dot(FX) / z, y = P.dot(FY) / z; if (x < out.x0) out.x0 = x; if (x > out.x1) out.x1 = x; if (y < out.y0) out.y0 = y; if (y > out.y1) out.y1 = y; if (z < out.z) out.z = z; }
+  return true;
+}
+const box = () => ({ x0: 0, x1: 0, y0: 0, y1: 0, z: 0 });
+export function createFilm({ view, track, cars = [], setFov, onboard, keepOut, wobble }) {
+  const cam = view.camera, L = track.length, stations = getTvStations(track), pos = new THREE.Vector3(), aim = new THREE.Vector3(), tgt = new THREE.Vector3(), last = new THREE.Vector3(), v = new THREE.Vector3(), sep = new THREE.Vector3(), w = new THREE.Vector3(), u1 = new THREE.Vector3(), u2 = new THREE.Vector3(), pt = {}, A = box(), B = box(), O = box();
+  const st = { kind: 'side', car: null, rival: null, t: 0, n: 0, fresh: true, tan: 0.3, side: 1, fill: 0.4, station: null, done: false, lat: 0, high: false, push: false, dropRival: false, lost: false, small: false, crowded: null, hidden: false, cutFlag: false }, timers = { fit: 0, rival: 0, main: 0, small: 0, crowd: 0, hide: 0 };
+  const gapS = (a, b) => { const d = (((a - b) % L) + L) % L; return d > L / 2 ? d - L : d; }, hash = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); }, aspect = () => cam.aspect || 1.78, wide = () => clamp((aspect() - 2) / 1.5, 0, 1);
   const visible = (x, y, z, c) => { for (let k = 1; k < 14; k++) { const u = k / 14; if (track.groundHeight(x + (c.x - x) * u, z + (c.z - z) * u) > y + (c.y + 0.35 - y) * u) return false; } return true; };
-  const pickStation = (car) => { // far enough ahead for a proper approach, with a clear line to the car now
-    const want = clamp((car.speed || 0) * 2, 55, 150); let best = null, bs = -1e9; for (const q of stations) { const d = gapS(q.s, car.s ?? 0); if (d < 25 || d > 260) continue; const score = -Math.abs(d - want) / 40 + (q === st.station ? -3 : 0) + (visible(q.pos.x, q.pos.y, q.pos.z, car.renderPos) ? 2.5 : 0) + hash(st.n + q.s) * 0.6; if (score > bs) { bs = score; best = q; } }
-    return best || stations[0]; };
-  return {
-    state: st, get done() { return st.done; },
-    /** Begin a shot. Anything not given is chosen for variety. */
-    start({ kind, car, rival = null, station = null, high }) { st.n++; st.kind = kind; st.car = car; st.rival = rival; st.t = 0; st.fresh = true; st.cutFlag = true; st.done = false; st.blocked = 0; st.side = hash(st.n * 3.1) > 0.5 ? 1 : -1; st.fill = [0.56, 0.36, 0.48, 0.28, 0.42][st.n % 5]; st.high = high ?? st.n % 3 === 0; st.ang = hash(st.n * 7.7) * 6.28; if (kind === 'side') st.station = station || pickStation(car); },
+  const pickStation = (car) => { // far enough ahead for a proper approach, with a clear line to the car now; stations that turned out to be blocked by scenery are avoided for good
+    const wd = wide(), want = clamp((car.speed || 0) * 2.2, 70, 165 - wd * 35), reach = 220 - wd * 35; let best = null, bs = -1e9; for (const q of stations) { const d = gapS(q.s, car.s ?? 0); if (d < 28 || d > reach) continue; const score = -Math.abs(d - want) / 32 + (q === st.station ? -3 : 0) + (visible(q.pos.x, q.pos.y, q.pos.z, car.renderPos) ? 2.5 : 0) + hash(st.n + q.s) * 0.6 - (q.bad || 0) * 2.5; if (score > bs) { bs = score; best = q; } }
+    return best; };
+  const hold = (k, on, dt) => (timers[k] = on ? timers[k] + dt : 0);
+  const film = {
+    state: st, get done() { return st.done; }, get stations() { return stations; },
+    /** Points worth testing for occlusion this frame, called by the renderer's probe (occlusion.js): named cars, near one first. */
+    occluded(f) { st.occ = f; },
+    start({ kind, car, rival = null, station = null, high }) { st.n++; if (kind === 'side' && !station) { station = pickStation(car); if (!station) kind = rival && !this.noHeli ? 'heli' : 'track'; } st.kind = kind; st.car = car; st.rival = rival; st.t = 0; st.fresh = true; st.cutFlag = true; st.done = st.dropRival = st.lost = st.small = st.hidden = false; st.crowded = null; st.occ = 0; st.push = false; for (const k in timers) timers[k] = 0; st.side = Math.abs(car.lateral || 0) > 1 ? -Math.sign(car.lateral) : hash(st.n * 3.1) > 0.5 ? 1 : -1; st.fill = [0.46, 0.34, 0.42, 0.3, 0.38][st.n % 5]; st.high = high ?? st.n % 3 === 0; st.ang = hash(st.n * 7.7) * 6.28; if (kind === 'side') st.station = station; return kind; },
     update(dt) {
-      const car = st.car, c = car.renderPos, sp = Math.abs(car.speed || 0); st.t += dt; view.car = car;
-      if (st.kind === 'board' || st.kind === 'rear') { onboard(car, dt, st.kind === 'rear' ? 'tcam' : st.n % 3 === 0 ? 'nose' : 'tcam', st.kind === 'rear'); st.fresh = false; return; }
-      v.set(0, 0, 1).applyQuaternion(car.renderQuat); tgt.set(c.x, c.y + 0.45, c.z); let pair = st.rival && !st.rival.retired ? st.rival : null; sep.set(0, 0, 0);
-      if (pair) { sep.subVectors(pair.renderPos, c); const d = sep.length(); if (d > (st.kind === 'track' ? 13 : 60)) pair = null; else tgt.addScaledVector(sep, st.kind === 'side' ? 0.5 * ease((Math.min(st.station.pos.distanceTo(c), st.station.pos.distanceTo(pair.renderPos)) / d - 0.5) / 1.3) : 0.5); if (!pair) sep.set(0, 0, 0); }
-      const moved = st.fresh ? w.set(0, 0, 0) : w.subVectors(tgt, last).lengthSq() < 400 ? w : w.set(0, 0, 0); aim.add(moved); last.copy(tgt);
-      const k = (r) => (st.fresh ? 1 : damp(r, dt)); let want = 30, d, focusOn = true;
-      if (st.kind === 'heli' || st.kind === 'track' || st.kind === 'crane') {
-        const s = car.s ?? 0, half = track.at(track.half, s);
-        if (st.kind === 'heli') { // three-quarter view from behind and above the road, aimed up the track: cars in the lower third, horizon in the upper
-          const back = (st.high ? 46 : 27) + (pair ? Math.min(20, sep.length() * 0.5) : 0), h = st.high ? 19 : 10.5, sw = Math.sin(st.t * 0.16 + st.ang) * (st.high ? 15 : 7), lead = pair && sep.dot(v) < 0 ? sep.length() : 0; // start behind whichever car is last
-          track.point(s - back - lead, clamp(sw, -half - 6, half + 6), pt); const x = k(2.2); pos.x = st.fresh ? pt.x : lerp(pos.x + moved.x, pt.x, x); pos.z = st.fresh ? pt.z : lerp(pos.z + moved.z, pt.z, x); const y = Math.max(track.groundHeight(pos.x, pos.z) + h, c.y + h * 0.75); pos.y = lerp(pos.y, y, k(1.6));
-          const wd = clamp(((cam.aspect || 1.78) - 2) / 1.5, 0, 1); track.point(s + lerp(st.high ? 34 : 22, st.high ? 20 : 12, wd), (car.lateral || 0) * 0.4, pt); w.set(pt.x, pt.y + lerp(2.6, 1, wd), pt.z); /* a letterbox pane has less room below the centre */ aim.lerp(w, k(3.2)); want = st.high ? 40 : 38; d = pos.distanceTo(c);
-        } else if (st.kind === 'track') { // camera car: starts ahead of the nose and lets the cars come past
-          const r = lerp(8.5, -4.5, ease(st.t / 7)), mid = pair ? sep.dot(v) * 0.5 : 0, lat = clamp((car.lateral || 0) + st.side * 5.2, -half - 1.5, half + 1.5); st.lat = st.fresh ? lat : lerp(st.lat, lat, damp(1.6, dt)); track.point(s + r + mid, st.lat, pt);
-          pos.x = st.fresh ? pt.x : lerp(pos.x + moved.x, pt.x, damp(5, dt)); pos.z = st.fresh ? pt.z : lerp(pos.z + moved.z, pt.z, damp(5, dt)); pos.y = pt.y + 1.25; if (st.fresh) aim.copy(tgt); keepOut(pos, 0.8); pos.y += wobble(11, 2) * 0.012; aim.lerp(tgt, k(9)); d = pos.distanceTo(tgt); want = pair ? clamp(radToDeg(2 * Math.atan((sep.length() + 6) / 2 / Math.max(3, d) / clamp(cam.aspect || 1.78, 1.2, 1.9))), 44, 66) : 46; if (Math.abs(st.lat - (car.lateral || 0)) < 2.6 && st.t > 2) st.done = true;
-        } else { const u = ease(st.t / 9); track.point(lerp(L + 9, L - 62, u), lerp(-0.6, 0.6, u), pt); pos.set(pt.x, pt.y + lerp(3.4, 1.9, u), pt.z); track.point(lerp(L - 26, L - 100, u), 0, pt); aim.set(pt.x, pt.y + 0.8, pt.z); want = 46; d = 14; }
-      } else {
-        pos.copy(st.station.pos); d = Math.max(2, pos.distanceTo(tgt)); const dx = (tgt.x - pos.x) / d, dz = (tgt.z - pos.z) / d, across = Math.abs(v.x * dz - v.z * dx), wide = 5.5 * across + 2.1 * Math.sqrt(Math.max(0, 1 - across * across)) + Math.abs(sep.x * dz - sep.z * dx) * 1.1, asp = clamp(cam.aspect || 1.78, 1.2, 1.9);
-        const fill = (pair ? 0.62 : st.fill) * lerp(0.6, 1, ease(st.t / 2.6)), hh = Math.max(1.15, wide / fill / 2 / asp); want = clamp(radToDeg(2 * Math.atan(hh / d)), 2.4, 52); tgt.addScaledVector(v, hh * 0.45 * clamp(sp / 40, 0, 1)); tgt.y += hh * (0.12 - 0.42 * clamp(((cam.aspect || 1.78) - 2) / 1.5, 0, 1)); /* letterbox panes carry a caption card low in the picture */ aim.lerp(tgt, k(6.5));
-        const past = -gapS(st.station.s, car.s ?? 0); if (past > 48) st.done = true; if (!st.fresh && ((st.n + Math.floor(st.t * 10)) & 3) === 0) st.blocked = visible(pos.x, pos.y, pos.z, c) ? 0 : st.blocked + dt * 4; if (st.blocked > 0.5) st.done = true;
+      const car = st.car, c = car.renderPos; st.t += dt; view.car = car;
+      if (st.kind === 'board' || st.kind === 'rear') { onboard(car, dt, st.kind === 'rear' ? 'tcam' : st.n % 3 === 0 ? 'nose' : 'tcam', st.kind === 'rear'); st.fresh = false; this.judge(dt); return; }
+      v.set(0, 0, 1).applyQuaternion(car.renderQuat); let pair = st.rival; if (pair) { sep.subVectors(pair.renderPos, c); if (sep.length() > 70) { st.dropRival = true; pair = null; } } if (!pair) sep.set(0, 0, 0);
+      const s = car.s ?? 0, half = track.at(track.half, s), k = (r) => (st.fresh ? 1 : damp(r, dt)), wd = wide(); let centre = 0.06, desired = 0, rate = 6;
+      w.subVectors(c, last); if (st.fresh || w.lengthSq() > 400) w.set(0, 0, 0); last.copy(c); aim.add(w); // the aim travels with the car, smoothing only the correction
+      if (st.kind === 'crane') { const u = ease(st.t / 9); track.point(lerp(L + 9, L - 62, u), lerp(-0.6, 0.6, u), pt); pos.set(pt.x, pt.y + lerp(3.4, 1.9, u), pt.z); track.point(lerp(L - 26, L - 100, u), 0, pt); aim.set(pt.x, pt.y + 0.8, pt.z); this.place(46, 14, 0.003, 14, dt); st.fresh = false; return; }
+      if (st.kind === 'heli') { // low three-quarter view from behind whichever car is last
+        const lead = pair && sep.dot(v) < 0 ? -sep.dot(v) : 0, back = st.high ? 21 : 15, h = st.high ? 8.5 : 5.2, sw = Math.sin(st.t * 0.2 + st.ang) * (st.high ? 6 : 4) + (car.lateral || 0) * 0.5; track.point(s - back - lead, clamp(sw, -half - 4, half + 4), pt);
+        const x = k(3.2); pos.x = st.fresh ? pt.x : lerp(pos.x + w.x, pt.x, x); pos.z = st.fresh ? pt.z : lerp(pos.z + w.z, pt.z, x); pos.y = lerp(pos.y, Math.max(track.groundHeight(pos.x, pos.z) + h, c.y + h * 0.8), k(2.5)); centre = -0.14 + wd * 0.16; desired = pair ? 0.15 : 0.2; rate = 7;
+      } else if (st.kind === 'track') { // camera car: starts ahead of the nose and lets the cars come past
+        const r = lerp(9.5, -5.5, ease(st.t / 7)), mid = pair ? sep.dot(v) * 0.5 : 0, lat = clamp((car.lateral || 0) + st.side * (pair ? 7 : 5.4), -half - 2, half + 2); st.lat = st.fresh ? lat : lerp(st.lat, lat, damp(1.6, dt)); track.point(s + r + mid, st.lat, pt);
+        pos.x = st.fresh ? pt.x : lerp(pos.x + w.x, pt.x, damp(5, dt)); pos.z = st.fresh ? pt.z : lerp(pos.z + w.z, pt.z, damp(5, dt)); pos.y = pt.y + 1.25; keepOut(pos, 0.8); pos.y += wobble(11, 2) * 0.01; centre = 0; desired = 0.5; rate = 12; if (Math.abs(st.lat - (car.lateral || 0)) < 2.8 && st.t > 2) st.done = true;
+      } else { pos.copy(st.station.pos); centre = 0.02; desired = (pair ? 0.3 : st.fill) * lerp(0.62, 1, ease(st.t / 2.4)); const past = -gapS(st.station.s, s); if (past > 75 && st.t > 2) st.done = true; }
+      centre += wd * 0.1; desired *= 1 + 0.35 * wd; // letterbox panes carry a caption card low in the picture
+      // aim: the bisector of the two cars as seen from the camera, so a pair stays balanced even when one is much closer
+      u1.set(c.x, c.y + 0.45, c.z).sub(pos); const d = u1.length(); u1.divideScalar(d); tgt.copy(u1); if (pair) { u2.copy(pair.renderPos).sub(pos); u2.y += 0.45; const e = u2.length(); tgt.add(u2.divideScalar(e)).normalize(); }
+      tgt.multiplyScalar(d).add(pos); tgt.y -= centre * st.tan * d; aim.lerp(tgt, st.push ? 0.4 : k(rate * (1 + Math.min(5, 5 * aim.distanceTo(tgt) / (st.tan * d))))); // the further off centre, the faster the operator reacts
+      cam.up.set(0, 1, 0); cam.position.copy(pos); cam.lookAt(aim); cam.updateMatrixWorld();
+      // lens: wanted size, never so long that a named car is clipped, never so short that a car is a speck
+      const asp = aspect(), okA = carBox(cam, car, A), okB = pair ? carBox(cam, pair, B) : true; let tan = st.tan;
+      if (okA) {
+        const wa = A.x1 - A.x0, wb = pair && okB ? B.x1 - B.x0 : 1e9; let mx = Math.max(-A.x0, A.x1), my = Math.max(-A.y0, A.y1); if (pair && okB) { mx = Math.max(mx, -B.x0, B.x1); my = Math.max(my, -B.y0, B.y1); }
+        const fit = Math.max(mx / asp, my) / (SAFE - 0.05), lo = pair ? Math.min(wa, wb) : wa, hi = pair && okB ? Math.max(wa, wb) : wa, big = Math.min(hi / (2 * asp * MIN_MAIN * 1.2), lo / (2 * asp * (pair && st.kind !== 'heli' ? MIN_RIVAL : MIN_MAIN) * 1.15)); /* the more prominent car sets the scale; from the air both must read */ let want = Math.min((wa * 0.5 + 0.5 * Math.min(wa, 3.2 / d)) / (2 * Math.min(asp, 1.95) * desired), big);
+        st.push = !pair && fit > big; /* only a lagging aim can do that to a single car: catch up at once */ if (pair && fit > big) { if (hold('fit', true, dt) > 0.05 || st.fresh) { st.dropRival = true; if (okB && wb > wa) { st.car = pair; st.rival = car; } } } else hold('fit', false, dt);
+        want = clamp(Math.max(want, fit), 0.0105, 0.62); tan = st.fresh ? want : lerp(st.tan, want, damp(3, dt)); tan = Math.min(Math.max(Math.min(tan, big * 1.06), fit), 0.72);
       }
-      st.fov = st.fresh ? want : lerp(st.fov, want, damp(3.2, dt)); const j = degToRad(st.fov) * pos.distanceTo(aim) * 0.005; w.copy(aim); w.x += wobble(1.3, 1) * j; w.y += wobble(1.7, 2) * j; w.z += wobble(1.1, 3) * j;
-      cam.up.set(0, 1, 0); cam.position.copy(pos); cam.lookAt(w); setFov(st.fov, clamp(d * 0.03, 0.15, 1.5), 0.85); view.focus = { distance: d, aperture: st.kind === 'side' && st.station.clean ? 0 : st.kind === 'side' ? (pair ? 0.014 : 0.026) : st.kind === 'heli' ? 0.003 : 0.008 }; st.fresh = false;
+      st.tan = tan; const fov = radToDeg(2 * Math.atan(tan)); w.copy(aim); const j = tan * d * 0.008; w.x += wobble(1.3, 1) * j; w.y += wobble(1.7, 2) * j; w.z += wobble(1.1, 3) * j; cam.lookAt(w);
+      const range = pair ? Math.abs(pair.renderPos.distanceTo(pos) - d) + 6 : 6; setFov(fov, clamp(d * 0.03, 0.15, 1.5), 1); cam.updateMatrixWorld(); view.focus = { distance: d, range, aperture: st.kind === 'side' && !st.station.clean ? 0.02 : 0 }; st.fresh = false; this.judge(dt);
+    },
+    place(fov, d, aperture, range, dt) { cam.up.set(0, 1, 0); cam.position.copy(pos); cam.lookAt(aim); setFov(fov, clamp(d * 0.03, 0.15, 1.5), 1); cam.updateMatrixWorld(); view.focus = { distance: d, range, aperture }; },
+    /** What the finished frame really shows. */
+    measure(car, out = {}) { const tan = Math.tan(degToRad(cam.fov / 2)), tx = tan * aspect(), b = O; if (!carBox(cam, car, b)) { out.in = false; out.w = 0; out.z = 0; return out; } out.in = b.x0 / tx > -SAFE && b.x1 / tx < SAFE && b.y0 / tan > -SAFE && b.y1 / tan < SAFE; out.w = (b.x1 - b.x0) / (2 * tx); out.x0 = b.x0 / tx; out.x1 = b.x1 / tx; out.y0 = b.y0 / tan; out.y1 = b.y1 / tan; out.z = b.z; return out; },
+    judge(dt) {
+      const on = st.kind === 'board' || st.kind === 'rear', m = on ? null : this.measure(st.car, M1), r = st.rival ? this.measure(st.rival, M2) : null;
+      if (m) { if (hold('main', !m.in, dt) > 0.14) { if (r?.in) { const gone = st.car; st.car = st.rival; st.rival = gone; st.dropRival = true; timers.main = 0; } else st.lost = true; } if (hold('small', Math.max(m.w, r?.w || 0) < MIN_MAIN, dt) > 0.3) st.small = true; }
+      if (r && hold('rival', !r.in || Math.min(r.w, m?.w ?? 1) < (st.kind === 'heli' ? MIN_MAIN : MIN_RIVAL), dt) > 0.14) st.dropRival = true;
+      // an unnamed car in front of the named one and bigger than it steals the picture
+      const star = r && r.in && r.w > (m?.w || 0) ? r : m; /* the more prominent of the named cars */ let thief = null; if (m?.in) for (const o of cars) { if (o === st.car || o === st.rival) continue; const q = this.measure(o, M3); if (q.z > 0 && q.z < star.z && q.w > star.w * 1.12 && q.x1 > -0.8 && q.x0 < 0.8 && q.y1 > -0.9 && q.y0 < 0.9) { thief = o; break; } } if (hold('crowd', !!thief, dt) > 0.07) st.crowded = thief;
+      if (hold('hide', st.occ > 0.5, dt) > 0.3 && !st.hidden) { st.hidden = true; if (st.kind === 'side' && st.station) st.station.bad = (st.station.bad || 0) + 1; }
     },
   };
+  const M1 = {}, M2 = {}, M3 = {};
+  return film;
 }

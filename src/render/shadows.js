@@ -2,11 +2,11 @@
 // (so split screen can keep the far cascade cached instead of redrawing it for each half). The shader side is in chunks.js.
 import * as THREE from 'three';
 import { CASCADES } from './chunks.js';
-import { CASCADE_LAYER } from './casters.js';
+import { CASCADE_LAYER, STATIC_LAYER } from './casters.js';
 
 const HALF = [13, 88, 430], HALF_SPLIT = [11, 62, 430], DIST = 700; // half extents in metres
 export function createSunShadows({ scene, sunDirection, color, quality }) {
-  const q = quality.shadow, sizes = q >= 4096 ? [2048, 2048, 4096] : q >= 2048 ? [1536, 1536, 2048] : [1024, 1024, 1024], split = q >= 4096 ? [2048, 1536, 2048] : sizes;
+  const cheap = quality.post === 0, q = quality.shadow, sizes = q >= 4096 ? [2048, 2048, 4096] : q >= 2048 ? [1536, 1536, 2048] : [1024, 1024, 1024], split = q >= 4096 ? [2048, 1536, 2048] : sizes;
   const lights = [], sets = new Map(), fars = [], tmp = new THREE.Vector3(), fwd = new THREE.Vector3();
   const m = new THREE.Matrix4().lookAt(sunDirection, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), right = new THREE.Vector3().setFromMatrixColumn(m, 0), up = new THREE.Vector3().setFromMatrixColumn(m, 1);
   for (let i = 0; i < CASCADES; i++) {
@@ -27,7 +27,7 @@ export function createSunShadows({ scene, sunDirection, color, quality }) {
     begin(count) { frame++; const m = count > 1; if (m !== multi) { multi = m; for (const v of sets.values()) v.forEach((s) => s.dispose()); sets.clear(); fars.forEach((s) => s.dispose()); fars.length = 0; } },
     /** Point the lights at one view and pick which cascades to redraw. Two views of the same player share a set; anyone close enough shares a far map. */
     apply(view, cam) {
-      const key = view.kind === 'broadcast' ? 'b' : 'p' + (view.player ?? view.index ?? 0); let set = sets.get(key); if (!set) { set = makeSet(multi ? 2 : sets.size); set.pop(); sets.set(key, set); }
+      const key = view.kind === 'broadcast' ? 'b' : (view.kind === 'stream' ? 's' : 'p') + (view.player ?? view.index ?? 0), still = multi && (view.kind === 'stream' || cheap); /* still: the middle map holds only scenery and is kept until the view has moved on; cars beyond the near map rely on contact occlusion */ let set = sets.get(key); if (!set) { set = makeSet(multi ? 2 : sets.size); set.pop(); if (still) set[1].camera.layers.set(STATIC_LAYER); sets.set(key, set); }
       cam.getWorldDirection(fwd); const hl = Math.hypot(fwd.x, fwd.z) || 1, fx = fwd.x / hl, fz = fwd.z / hl, car = view.car?.renderPos, dCar = car ? car.distanceTo(cam.position) : 1e9, near = dCar < 45;
       for (let i = 0; i < CASCADES; i++) {
         const l = lights[i]; let s = set[i];
@@ -39,7 +39,7 @@ export function createSunShadows({ scene, sunDirection, color, quality }) {
         }
         const a = tmp.dot(right), b = tmp.dot(up), t = s.texel; tmp.addScaledVector(right, Math.round(a / t) * t - a).addScaledVector(up, Math.round(b / t) * t - b);
         l.shadow = s; l.target.position.copy(tmp); l.position.copy(tmp).addScaledVector(sunDirection, DIST); s.needsUpdate = false;
-        if (i === 2 ? s.at.x > 1e8 : s.stamp !== frame || s.at.distanceToSquared(tmp) > (i ? 196 : 1)) redraw(s, tmp);
+        if (i === 2 ? s.at.x > 1e8 : s.stamp !== frame || s.at.distanceToSquared(tmp) > (i ? 196 : 1)) { if (i !== 1 || !still || s.at.distanceToSquared(tmp) > 324) redraw(s, tmp); else { l.target.position.copy(s.at); l.position.copy(s.at).addScaledVector(sunDirection, DIST); } }
       }
     },
   };

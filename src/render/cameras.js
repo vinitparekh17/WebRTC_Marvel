@@ -16,7 +16,7 @@ export function createCameraRig({ view, track, cars }) {
   let mode = 'chase', t = 0, cut = true, lastKey = '', yaw = null, climb = 0, dist = 6, side = 0, speed = 0, accel = 0, fov = 56, shake = 0, turn = 0, y = null, sweep = 0, sweepOn = true, finishT = 0;
   const wob = (f, p) => Math.sin(t * f + p) * 0.6 + Math.sin(t * f * 2.17 + p * 3.1) * 0.3 + Math.sin(t * f * 4.3 + p * 1.7) * 0.1;
   const wideness = () => clamp(((cam.aspect || 1.78) - 2) / 1.5, 0, 1); // 1 for a split-screen half
-  const setFov = (f, near, squeeze = 0.78) => { const a = cam.aspect || 1.78; f = clamp(a > 2 ? f * lerp(1, squeeze, clamp((a - 2) / 1.6, 0, 1)) : a < 1.2 ? f * 1.15 : f, 2, 90); if (Math.abs(f - cam.fov) > 1e-3 || near !== cam.near) { cam.fov = f; cam.near = near; cam.updateProjectionMatrix(); } };
+  const setFov = (f, near, squeeze = 0.78) => { const a = cam.aspect || 1.78; f = clamp(a > 2 ? f * lerp(1, squeeze, clamp((a - 2) / 1.6, 0, 1)) : a < 1.2 ? f * 1.15 : f, 1.2, 90); if (Math.abs(f - cam.fov) > 1e-3 || near !== cam.near) { cam.fov = f; cam.near = near; cam.updateProjectionMatrix(); } };
   const curvAhead = (s, sp) => (track.at(track.curv, s + 10 + sp * 0.35) + track.at(track.curv, s + 18 + sp * 0.7)) * 0.5;
   const keepOut = (p, clearance) => { // inside the walls and above whatever ground is below the lens
     const pr = track.project(p.x, p.z, view.car.trackIndex ?? -1), wall = track.at(pr.lateral > 0 ? track.wallR : track.wallL, pr.s) - 0.5; if (Math.abs(pr.lateral) > wall && pr.dist < 60) { const k = wall * Math.sign(pr.lateral) - pr.lateral; p.x += track.at(track.rx, pr.s) * k; p.z += track.at(track.rz, pr.s) * k; }
@@ -48,11 +48,11 @@ export function createCameraRig({ view, track, cars }) {
     e.set((back ? 0.08 : -o.pitch) * -1 + wob(33, 3) * s * 0.0016 - clamp(accel, -50, 20) * -0.00022, Math.PI + (back ? Math.PI : turn), 0); q.setFromEuler(e); cam.quaternion.copy(qh).multiply(q);
     setFov(o.fov + k * 6, o.near); view.focus = null; yaw = null;
   }
-  const film = createFilm({ view, track, setFov, onboard, keepOut, wobble: wob }), director = view.kind === 'broadcast' ? createDirector({ view, track, film }) : null; if (director) view.shot = director.shot;
+  const film = createFilm({ view, track, cars, setFov, onboard, keepOut, wobble: wob }), _ = (view.film = film), director = view.kind === 'broadcast' ? createDirector({ view, track, film }) : null; if (director) { view.shot = director.shot; view.director = director; }
   let tvN = 0, tvT = 0, tvCar = null;
   function television(car, dt) { // one car followed by changing cameras: the tv mode of a player's own view
     tvT += dt; const limit = film.state.kind === 'side' ? 25 : 8;
-    if (tvCar !== car || tvT > limit || (film.done && tvT > 1.5)) { const c = tvN++ % 8; tvCar = car; tvT = 0; film.start({ kind: c === 2 || c === 6 ? 'heli' : c === 4 ? 'track' : c === 7 ? 'board' : 'side', car }); }
+    if (tvCar !== car || tvT > limit || ((film.done || film.state.lost || film.state.hidden) && tvT > 1.2)) { const c = tvN++ % 8; tvCar = car; tvT = 0; film.start({ kind: c === 5 ? 'heli' : c === 4 ? 'track' : c === 7 ? 'board' : 'side', car }); }
     film.update(dt);
   }
   return {

@@ -3,7 +3,7 @@
 // and object.userData.noReflect = true.
 import * as THREE from 'three';
 import { addShadowProxies } from './proxies.js';
-export const CASCADE_LAYER = 20, PROBE_LAYER = 24; // cascades use 20, 21, 22
+export const STATIC_LAYER = 23, CASCADE_LAYER = 20, PROBE_LAYER = 24; // cascades use 20, 21, 22
 const s = new THREE.Vector3();
 export function createCasterSorter(scene, cheap) {
   let age = 1e9, sig = -1;
@@ -21,7 +21,7 @@ export function createCasterSorter(scene, cheap) {
         // cars: near + mid only. The far map is cached for many frames, and a stale car shadow is worse than none; the contact-occlusion pass grounds distant cars
         let m = car ? (proxied ? 0 : 3) : r > big ? 7 : r > small ? 3 : 1; if (!car && o.isInstancedMesh && m === 7 && o.count * (g.index?.count || g.attributes.position?.count || 0) > 120000) m = 4; // one uncullable draw spread over the whole map (distant tree cards): far map only
         if (o.userData.shadowCascades !== undefined) m = o.userData.shadowCascades;
-        for (let i = 0; i < 3; i++) m & (1 << i) ? o.layers.enable(CASCADE_LAYER + i) : o.layers.disable(CASCADE_LAYER + i);
+        for (let i = 0; i < 3; i++) m & (1 << i) ? o.layers.enable(CASCADE_LAYER + i) : o.layers.disable(CASCADE_LAYER + i); !car && m & 2 ? o.layers.enable(STATIC_LAYER) : o.layers.disable(STATIC_LAYER);
         !car && r > 2.2 && !(o.isInstancedMesh && (g.index?.count || 0) > 900) && !o.material?.transparent && !o.userData.noReflect ? o.layers.enable(PROBE_LAYER) : o.layers.disable(PROBE_LAYER);
       }
       for (const c of o.children) walk(c, car, proxied);
