@@ -41,7 +41,7 @@ export function createFx(ctx) {
   /** Dense tyre smoke from a sliding contact patch. I = 0..1 intensity. */
   function smoke(x, y, z, vx, vy, vz, I, hint, ci, thin) {
     ground(x, z, hint); const s = 0.68 + 0.12 * R(), b = 0.2 + 0.14 * R(), l = thin ? 0.6 + 0.8 * R() : 0.55 + 0.6 * R() + I * 0.2, big = thin ? 0.7 + 0.8 * R() : (1.2 + 1.5 * R()) * (0.4 + 0.75 * I);
-    const a = thin ? (0.12 + 0.16 * R()) * (0.3 + 0.7 * thin) : (0.13 + 0.2 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
+    const a = thin ? (0.12 + 0.16 * R()) * (0.3 + 0.7 * thin) : (0.13 + 0.13 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
     puffs.emit(T, x + rs() * 0.1, y + 0.1, z + rs() * 0.1, vx + rs() * 0.9, vy + 0.25 + R() * 0.5, vz + rs() * 0.9, l, b, big, 2.4, thin ? 0.08 : 0.25 + 0.3 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12, ci + 1);
   }
   /** Airborne dust: warm, denser, hugs the ground. */
@@ -74,13 +74,13 @@ export function createFx(ctx) {
       const side = wh.x > 0 ? 1 : -1, surf = wh.surface, hard = surf === 'asphalt' || surf === 'kerb' || surf === 'runoff', spinning = Math.max(0, wh.slipRatio || 0), roll = clamp(speed / 14 + spinning * 1.5, 0, 1);
       // Race traces: ordinary cornering peaks at slip 0.1 to 0.3 (a faint wisp at most); lock-ups, spins and launches are what make clouds.
       const slip = wh.contact === false ? 0 : wh.slip || 0, launch = w > 1 && hard && car.throttle > 0.6 && !car.hold ? smoothstep(0.4, 2, speed) * smoothstep(19, 7, speed) : 0, stuck = wh.locked || wh.slipRatio < -0.5 || spinning > 0.5, off = launch > 0 && Math.abs(wh.slipAngle || 0) < 0.15;
-      const thin = off ? launch * m.start : 0, I = off ? 0.5 * thin : Math.max(0.1 * smoothstep(0.14, 0.34, slip), stuck ? smoothstep(0.12, 0.6, slip) : smoothstep(0.34, 0.85, slip)) * roll, wide = w < 2 ? 0.15 : 0.19, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
+      const thin = off ? launch * m.start : 0, I = off ? 0.5 * thin : Math.max(0.1 * smoothstep(0.14, 0.34, slip), stuck ? smoothstep(0.12, 0.6, slip) : smoothstep(0.34, 0.85, slip)) * roll, wide = w < 2 ? 0.115 : 0.145, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
       if (wh.contact === false) skids.lift(ci * 4 + w);
-      else if (hard) skids.mark(ci * 4 + w, x1, z1, wide + 0.1 * sa, Math.max(smoothstep(0.08, 0.6, slip) * roll, 0.5 * launch) * clamp(0.36 + 0.3 * (wh.load ?? 1), 0.3, 0.74), 0, hint);
+      else if (hard) skids.mark(ci * 4 + w, x1, z1, wide + 0.1 * sa, Math.max(smoothstep(0.08, 0.6, slip) * roll, 0.5 * launch) * clamp(0.7 + 0.2 * (wh.load ?? 1), 0.65, 1), 0, hint);
       else skids.mark(ci * 4 + w, x1, z1, wide + 0.04, speed > 0.5 ? 0.85 : 0, surf === 'gravel' ? 2 : 1, hint);
       if (lod <= 0) continue;
       if (hard) {
-        if (I > 0.008) for (let i = 0, n = take(ax, (thin ? 10 + 30 * thin : (6 + 40 * I) * (0.7 + speed / 45)) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = Math.min(spinning, 1) * 4, o = side * (w < 2 ? 0.16 : 0.05), ov = side * (w < 2 ? 1.2 + 2 * R() : 0.6 * R()); smoke(x0 + (x1 - x0) * f - fx * 0.18 + fz * o, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18 - fx * o, vx * k - fx * th + fz * ov, 0, vz * k - fz * th - fx * ov, I, hint, ci, thin); }
+        if (I > 0.008) for (let i = 0, n = take(ax, (thin ? 10 + 30 * thin : (6 + 40 * I) * (0.85 + speed / 38)) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = Math.min(spinning, 1) * 4, o = side * (w < 2 ? 0.2 : 0.05), ov = side * (w < 2 ? 2.5 + 4 * R() : 0.6 * R()); smoke(x0 + (x1 - x0) * f - fx * 0.18 + fz * o, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18 - fx * o, vx * k - fx * th + fz * ov, 0, vz * k - fz * th - fx * ov, I, hint, ci, thin); }
         if (surf === 'runoff' && speed > 12) for (let i = 0, n = take(ax + 1, speed * 0.16 * lod * Q, dt); i < n; i++) { const f = R(); dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * 0.3, 0, vz * 0.3, 0.32, 0.3, 0.27, 0.22, hint); }
         continue;
       }

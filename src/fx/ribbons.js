@@ -4,7 +4,7 @@ import { GLSL_COMMON, VERT_PARS, FRAG_PARS, FRAG_END, Ring, fxMaterial, finishMe
 
 const STEP = 0.55; // metres per skid segment
 export function createSkids(ctx, shared, segments, wheels) {
-  const track = ctx.track, ring = new Ring(segments, 8, { copies: 4, instanced: false }), d = ring.data, geo = new THREE.BufferGeometry(); // vertex: xyz, serial | u, v(metres), alpha, tint
+  const track = ctx.track, ring = new Ring(segments, 8, { copies: 4, instanced: false }), d = ring.data, geo = new THREE.BufferGeometry(); // vertex: xyz, serial | u + 4 * tint, v (metres), alpha, birth time
   geo.setAttribute('position', ring.attr(3, 0)); geo.setAttribute('aSer', ring.attr(1, 3)); geo.setAttribute('aUv', ring.attr(4, 4));
   const ix = new Uint32Array(segments * 6); for (let i = 0; i < segments; i++) { const v = i * 4, o = i * 6; ix[o] = v; ix[o + 1] = v + 2; ix[o + 2] = v + 1; ix[o + 3] = v + 1; ix[o + 4] = v + 2; ix[o + 5] = v + 3; } geo.setIndex(new THREE.BufferAttribute(ix, 1));
   const uHead = { value: 0 };
@@ -12,8 +12,9 @@ export function createSkids(ctx, shared, segments, wheels) {
     vertexShader: VERT_PARS + GLSL_COMMON + /* glsl */`
 attribute float aSer; attribute vec4 aUv; uniform float uHead, uCap; varying vec4 vUv; varying vec3 vW;
 void main(){
-  vec3 wp = position; vW = wp; vec3 V = cameraPosition - wp; float D = length(V); wp += V / D * min(D * .5, .012 + D * .0075); // slide along the view ray: no parallax, no z-fighting
-  float age = (uHead - aSer) / uCap; vUv = aUv; vUv.z *= smoothstep(1., .75, age) * smoothstep(420., 250., D);
+  vec3 wp = position; float tint = floor(aUv.x * .25 + .5); vW = wp; vec3 V = cameraPosition - wp; float D = length(V); wp += V / D * min(D * .5, .012 + D * .0075); // slide along the view ray: no parallax, no z-fighting
+  float age = (uHead - aSer) / uCap; vUv = vec4(aUv.x - 4. * tint, aUv.yz, tint); vUv.z *= (.2 + .8 * exp(-max(uTime - aUv.w, 0.) / 45.)) * // fresh marks are black, then traffic and dust dull them
+     smoothstep(1., .75, age) * smoothstep(420., 250., D);
   vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition; vec3 transformed = wp; vec4 worldPosition = vec4(wp, 1.);
   #include <logdepthbuf_vertex>
   #include <fog_vertex>
@@ -23,15 +24,16 @@ varying vec4 vUv; varying vec3 vW;
 void main(){
   #include <logdepthbuf_fragment>
   float x = vUv.x, m = vUv.y, tint = vUv.w; float edge = smoothstep(1., .8, abs(x));
-  float str = texture2D(uNoise, vec2(x * .34 + .5, m * .006)).g, gr = texture2D(uNoise, vW.xz * .9).b, br = texture2D(uNoise, vec2(m * .021, .3 + tint * .1)).r;
+  float str = texture2D(uNoise, vec2(x * .3 + .5, m * .0035)).g, fine = texture2D(uNoise, vec2(x * 1.1, m * .005 + .37)).b, gr = texture2D(uNoise, vW.xz * .9).b, br = texture2D(uNoise, vec2(m * .021, .3 + tint * .1)).r;
   float a, soft = step(.5, tint); vec3 alb;
   // rubber: two heavier shoulders, long striations, patchy pick-up from the aggregate
-  float rub = edge * (.62 + .3 * smoothstep(.25, .8, abs(x))) * mix(.45, 1.15, smoothstep(.28, .62, str)) * mix(.6, 1.08, smoothstep(.25, .6, gr)) * mix(.7, 1.05, smoothstep(.3, .6, br));
+  float rub = edge * (.78 + .3 * smoothstep(.25, .8, abs(x))) * mix(.5, 1.15, smoothstep(.28, .62, str)) * mix(.45, 1.2, smoothstep(.3, .62, fine)) * mix(.72, 1.06, smoothstep(.25, .6, gr)) * mix(.7, 1.05, smoothstep(.3, .6, br));
   float rut = smoothstep(1., .55, abs(x) + (gr - .5) * .7) * mix(.6, 1.1, gr);
-  a = clamp(mix(rub, rut, soft) * vUv.z, 0., .9); if (a < .004) discard;
-  alb = tint < .5 ? vec3(.015, .014, .013) : tint < 1.5 ? vec3(.05, .038, .026) * (.6 + gr * .8) : vec3(.13, .108, .08) * (.5 + gr * .6);
+  a = min(mix(rub, rut, soft), 1.) * min(vUv.z, .95); if (a < .004) discard;
+  alb = tint < .5 ? vec3(.007) : tint < 1.5 ? vec3(.05, .038, .026) * (.6 + gr * .8) : vec3(.13, .108, .08) * (.5 + gr * .6);
   vec3 V = normalize(cameraPosition - vW), R = reflect(-V, vec3(0., 1., 0.)); float f = pow(1. - max(V.y, 0.), 5.), sp = pow(max(dot(R, uSunDir), 0.), 24.);
-  vec3 c = alb * (uSunCol * max(uSunDir.y, 0.) + uSkyCol) * RECIPROCAL_PI + (1. - soft) * (.03 + f * .35) * (uSunCol * sp * .22 + uSkyCol * .045);
+  vec3 sunC = mix(vec3(dot(uSunCol, vec3(.3, .6, .1))), uSunCol, soft), skyC = mix(vec3(dot(uSkyCol, vec3(.3, .6, .1))), uSkyCol, soft); // rubber stays neutral under the warm sun
+  vec3 c = alb * (sunC * max(uSunDir.y, 0.) + skyC) * RECIPROCAL_PI + (1. - soft) * (.02 + f * .2) * (sunC * sp * .12 + skyC * .03);
   gl_FragColor = vec4(c, a);
   ${FRAG_END}
 }` });
@@ -39,7 +41,7 @@ void main(){
   // per wheel state: active, last edge (left xyz, right xyz), centre x/z, metres, alpha, tint, open segment index, track hint
   const S = 16, st = new Float64Array(wheels * S); let serial = 0;
   const edge = (o, x, z, sx, sz, w, hint) => { const lx = x + sx * w, lz = z + sz * w, rx = x - sx * w, rz = z - sz * w; d[o] = lx; d[o + 1] = track.groundHeight(lx, lz, hint); d[o + 2] = lz; d[o + 8] = rx; d[o + 9] = track.groundHeight(rx, rz, hint); d[o + 10] = rz; };
-  const attrs = (o, ser, m, a, tint) => { d[o + 3] = d[o + 11] = ser; d[o + 4] = -1; d[o + 12] = 1; d[o + 5] = d[o + 13] = m; d[o + 6] = d[o + 14] = a; d[o + 7] = d[o + 15] = tint; };
+  const attrs = (o, ser, m, a, tint) => { d[o + 3] = d[o + 11] = ser; d[o + 4] = tint * 4 - 1; d[o + 12] = tint * 4 + 1; d[o + 5] = d[o + 13] = m; d[o + 6] = d[o + 14] = a; d[o + 7] = d[o + 15] = shared.u.uTime.value; };
   return {
     mesh,
     /** Extend wheel w's ribbon to (x,z). half = half width, a = darkness 0..1, tint 0 rubber, 1 soil, 2 gravel. */
