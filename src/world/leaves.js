@@ -1,8 +1,9 @@
 // Foliage atlas painted on a canvas (4x4 tiles): sprays with hundreds of individual leaves or needles, plus bark.
 import * as THREE from 'three';
 import { rng } from '../core/noise.js';
+import { photoTile } from './photos.js';
 
-export const TILE = { pine: 0, pine2: 1, cypress: 2, rock: 3, olive: 4, olive2: 5, oak: 6, oak2: 7, shrub: 8, flower: 9, palm: 10, grass: 11, wild: 12, vine: 13, barkPine: 14, barkOld: 15 };
+export const TILE = { pine: 0, pine2: 1, cypress: 2, rock: 3, olive: 4, barkPalm: 5, oak: 6, oak2: 7, shrub: 8, flower: 9, palm: 10, grass: 11, wild: 12, vine: 13, barkPine: 14, barkOld: 15 };
 /** uv rect of a tile, inset to stop mip bleeding: [u0, v0, u1, v1] with v up. */
 export const tileUV = (t, inset = 0.008) => { const x = t % 4, y = (t / 4) | 0; return [x / 4 + inset, 1 - (y + 1) / 4 + inset, (x + 1) / 4 - inset, 1 - y / 4 - inset]; };
 
@@ -11,7 +12,9 @@ function twig(c, x, y, a, len, w, col, curve, R, each, steps = 12) { // walk a c
   c.strokeStyle = col; c.lineCap = 'round'; const st = len / steps; for (let i = 0; i < steps; i++) { const t = i / steps, nx = x + Math.cos(a) * st, ny = y + Math.sin(a) * st; c.lineWidth = Math.max(0.6, w * (1 - t * 0.8)); c.beginPath(); c.moveTo(x, y); c.lineTo(nx, ny); c.stroke(); each?.(nx, ny, a, t); x = nx; y = ny; a += (curve + (R() - 0.5) * 0.14) * (1 / steps) * 6; } }
 function leaf(c, x, y, a, l, w, base, k, rib = true) { c.save(); c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(l * 0.25, -w, l * 0.7, -w * 0.9, l, 0); c.bezierCurveTo(l * 0.7, w * 0.9, l * 0.25, w, 0, 0); c.fillStyle = rgb(...base, k); c.fill(); c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(l * 0.25, w, l * 0.7, w * 0.9, l, 0); c.closePath(); c.fillStyle = rgb(...base, k * 0.8); c.fill(); if (rib) { c.strokeStyle = rgb(...base, k * 1.25); c.lineWidth = 0.7; c.beginPath(); c.moveTo(0, 0); c.lineTo(l * 0.92, 0); c.stroke(); } c.restore(); }
 
-function painters(S, R) {
+const SOLID = new Set([TILE.rock, TILE.barkPalm, TILE.barkPine, TILE.barkOld]);
+function painters(S, R, photos) {
+  const shot = (name, avg, opt, draw) => (c) => { if (!photos || !photoTile(c, S, name, avg, opt)) draw(c); }; // photographed surface, or the painted one
   const M = S / 2, r = (a, b) => a + (b - a) * R();
   const pine = (dens) => (c) => { // radiating needle bundles along forked twigs
     const tuft = (x, y, a, L, k) => { for (let i = 0; i < 20; i++) { const b = a + (R() + R() + R() - 1.5) * 2.6, l = L * r(0.5, 1.1), e = Math.abs(b - a), kk = k * r(0.65, 1.3) * (1.1 - e * 0.18), warm = R() < 0.08; c.strokeStyle = warm ? rgb(142, 122, 62, kk) : rgb(84, 108, 54, kk); c.lineWidth = r(0.8, 1.35) * S / 512; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + Math.cos(b) * l * 0.55, y + Math.sin(b) * l * 0.55 + 3, x + Math.cos(b + 0.1) * l, y + Math.sin(b + 0.1) * l); c.stroke(); } };
@@ -42,16 +45,16 @@ function painters(S, R) {
   const vine = (c) => { twig(c, M, S, -1.57, S * 0.85, 7, rgb(110, 84, 54), 0.02, R); for (let i = 0; i < 620; i++) { const x = M + (R() + R() - 1) * S * 0.46, y = S * r(0.05, 0.9), l = S * r(0.022, 0.040), a = R() * 6.28, k = r(0.45, 0.8) + i / 1500, col = R() < 0.14 ? [184, 142, 54] : [100, 132, 48]; c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = rgb(...col, k); c.beginPath(); for (let q = 0; q <= 10; q++) { const th = q / 10 * 6.283, rr = l * (q % 2 ? 0.62 : 1) * (Math.abs(th - 3.14) < 0.4 ? 0.5 : 1); c.lineTo(Math.cos(th) * rr, Math.sin(th) * rr); } c.fill(); c.strokeStyle = rgb(...col, k * 1.3); c.lineWidth = 0.8; for (const q of [-0.9, 0, 0.9]) { c.beginPath(); c.moveTo(-l * 0.4, 0); c.lineTo(Math.cos(q) * l * 0.8, Math.sin(q) * l * 0.8); c.stroke(); } c.restore(); } };
   const bark = (base, plate) => (c) => { c.fillStyle = rgb(...base, plate ? 0.42 : 0.7); c.fillRect(0, 0, S, S); if (plate) for (let i = 0; i < 620; i++) { const x = R() * S, y = R() * S, w = S * r(0.012, 0.045), h = S * r(0.06, 0.19), k = r(0.74, 1.16); for (const ox of [-S, 0, S]) { c.fillStyle = rgb(base[0], base[1] * r(0.92, 1.04), base[2], k); c.beginPath(); c.ellipse(x + ox, y, w, h, r(-0.15, 0.15), 0, 7); c.fill(); c.strokeStyle = rgb(...base, 0.52); c.lineWidth = 1.3; c.stroke(); } } else for (let i = 0; i < 1500; i++) { let x = R() * S, y = R() * S; c.strokeStyle = rgb(...base, r(0.6, 1.12)); c.lineWidth = r(1, 5.5); c.beginPath(); c.moveTo(x, y); for (let q = 0; q < 5; q++) { x += r(-9, 9); y += r(6, 16); c.lineTo(x, y); } c.stroke(); } };
   const B = [92, 74, 54];
-  return [pine(13), pine(17), cyp, rock, spray([112, 124, 84], [172, 178, 150], 11, 0.052, 0.0062, 4.3, rgb(120, 106, 86), 0.34, 24), spray([104, 118, 78], [166, 172, 142], 13, 0.049, 0.006, 4.7, rgb(120, 106, 86), 0.4, 24),
+  return [pine(13), pine(17), cyp, shot('rock_face_03', [166, 150, 128], { sat: 0.7, gain: 1.15 }, rock), spray([112, 124, 84], [172, 178, 150], 11, 0.052, 0.0062, 4.3, rgb(120, 106, 86), 0.34, 24), shot('palm_tree_bark', [134, 124, 110], { sat: 0.5, gain: 1.1, crop: [0, 0.5, 1, 1] }, bark([134, 124, 110], false)),
     cloud([74, 94, 42], [124, 130, 68], 120, 0.030, 0.0095, B, 0.12), cloud([88, 106, 46], [140, 136, 66], 104, 0.031, 0.0092, B, 0.14), cloud([84, 98, 48], [134, 132, 78], 128, 0.027, 0.0075, B, 0.2),
     (c) => { spray([74, 98, 46], [116, 128, 70], 11, 0.06, 0.008, 4.5, rgb(...B), 0.1, 20)(c); for (let i = 0; i < 74; i++) { const x = M + (R() + R() - 1) * S * 0.44, y = S * (0.1 + 0.6 * R()), pk = R() < 0.75 ? [226, 92, 134] : [240, 176, 196]; for (let q = 0; q < 5; q++) { const a = q * 1.257 + R(); c.fillStyle = rgb(...pk, r(0.75, 1.1)); c.beginPath(); c.ellipse(x + Math.cos(a) * 6, y + Math.sin(a) * 6, 6.5, 4.2, a, 0, 7); c.fill(); } } },
-    palm, grass(false), grass(true), vine, bark([124, 104, 88], true), bark([128, 114, 96], false)];
+    palm, grass(false), grass(true), vine, shot('pine_bark', [112, 99, 87], { sat: 0.32, gain: 1.25 }, bark([124, 104, 88], true)), shot('pine_bark', [122, 113, 99], { sat: 0.15, gain: 1.05, crop: [0, 0, 0.55, 0.55] }, bark([128, 114, 96], false))];
 }
 
-export function createLeafAtlas(size = 2048) {
-  const S = size / 4, R = rng(4711), out = new Uint8Array(size * size * 4), cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d', { willReadFrequently: true }), P = painters(S, R), k0 = S / 512;
+export function createLeafAtlas(size = 2048, photos = true) {
+  const S = size / 4, R = rng(4711), out = new Uint8Array(size * size * 4), cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d', { willReadFrequently: true }), P = painters(S, R, photos), k0 = S / 512;
   P.forEach((paint, t) => {
-    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, S, S); c.save(); c.beginPath(); if (t < 14 && t !== TILE.rock) { const e = 3; c.rect(e, 0, S - 2 * e, S - (t === 11 || t === 12 ? 0 : e)); c.clip(); } paint(c); c.restore();
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, S, S); c.save(); c.beginPath(); if (t < 14 && !SOLID.has(t)) { const e = 3; c.rect(e, 0, S - 2 * e, S - (t === 11 || t === 12 ? 0 : e)); c.clip(); } paint(c); c.restore();
     const d = c.getImageData(0, 0, S, S).data; let r = 0, g = 0, b = 0, n = 1; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } r = r / n * 0.85; g = g / n * 0.85; b = b / n * 0.85;
     const X = (t % 4) * S, Y = ((t / 4) | 0) * S; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((size - 1 - Y - y) * size + X + x) * 4, a = d[i + 3] / 255, m = Math.min(1, a * 1.5); out[o] = r + (d[i] - r) * m; out[o + 1] = g + (d[i + 1] - g) * m; out[o + 2] = b + (d[i + 2] - b) * m; out[o + 3] = d[i + 3]; }
   });

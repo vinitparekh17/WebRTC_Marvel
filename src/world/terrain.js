@@ -23,10 +23,10 @@ function buildChunks(field, detail) {
     const r = Math.hypot(x * 0.8, z + 40), hd = s * 0.71, near = field.beyond(x, z), f = (near < 900 ? near : 200) - hd;
     if (near < -hd - 8) return -1;
     const lod = detail < 0.5 ? 2 : 1;
-    if (f < 9) return 3; if (f < 34) return 6 * lod; if (f < 100) return 12 * lod;
+    if (f < 9) return 3; if (f < 24) return 6 * lod; if (f < 100) return 12 * lod;
     if (z > 330 - hd && z < 430 + hd && Math.abs(x) < 1300) return 6 * lod;
     if (Math.hypot(x - TOWN.x, z - TOWN.z) < TOWN.r * 1.3) return 12 * lod;
-    if (r < 1150 + hd) return 24; if (z > 900 && r < 5200) return 48 * lod; if (z < 0 && r < 5000) return 48 * lod; return 96;
+    if (r < 1150 + hd) return 24; if (z > 900 && r < 5200) return 48 * lod; if (z < 0 && r < 3300) return 48 * lod; return 96;
   };
   const rec = (i, j, s) => {
     const m = s * U, cx = X(i) + m / 2, cz = Z(j) + m / 2, probe = Math.min(m, 200); let w = 96; const q = m > 100 ? 5 : 1;
@@ -124,7 +124,7 @@ export function createTerrain({ scene, renderer, quality }, field, control, tex)
   const group = new THREE.Group(); group.name = 'terrain';
   for (const g of geos) { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); }
   // hills shade the circuit through a coarse sunken stand-in
-  const C = 16, nx = 118, nz = 62, X0 = -940, Z0 = -620, sg = new THREE.PlaneGeometry(nx * C, nz * C, nx, nz).rotateX(-Math.PI / 2), sp = sg.attributes.position; for (let i = 0; i < sp.count; i++) { const x = sp.getX(i) + X0 + nx * C / 2, z = sp.getZ(i) + Z0 + nz * C / 2, f = field.beyond(x, z); let h = field.height(x, z); for (const [a, b] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) h = Math.min(h, field.height(x + a, z + b)); sp.setXYZ(i, x, h - (f < 14 ? 3 : 1.1), z); }
+  const C = 24, nx = 79, nz = 42, X0 = -940, Z0 = -620, sg = new THREE.PlaneGeometry(nx * C, nz * C, nx, nz).rotateX(-Math.PI / 2), sp = sg.attributes.position; for (let i = 0; i < sp.count; i++) { const x = sp.getX(i) + X0 + nx * C / 2, z = sp.getZ(i) + Z0 + nz * C / 2, f = field.beyond(x, z); let h = field.height(x, z); for (const [a, b] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) h = Math.min(h, field.height(x + a, z + b)); sp.setXYZ(i, x, h - (f < 14 ? 3 : 1.1), z); }
   const sm = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })); sm.castShadow = true; sm.name = 'terrainShadow'; sg.computeBoundingSphere(); group.add(sm);
   scene.add(group); return { group, tris, uniforms, farTex };
 }

@@ -1,5 +1,6 @@
 // GPU-baked procedural textures. Albedo is stored as sqrt(linear) so 8 bits are enough; decode by squaring.
 import * as THREE from 'three';
+import { photo } from '../core/textures.js';
 
 export const NOISE = /* glsl */`
 float h21(vec2 p){ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -30,7 +31,7 @@ export function bakeLayers(renderer, size, layers, frag, uniforms = {}) {
 }
 
 /** Ground materials: 0 meadow, 1 dry grass, 2 earth+stones, 3 limestone, 4 sand, 5 pine litter. Returns {albedo(+height), normal(+rough, ao)}. */
-export function bakeGround(renderer, size) {
+export function bakeGround(renderer, size, photos = true) {
   const H = /* glsl */`
   vec2 blades(vec2 uv,float n,float seed,float len,float wid){ // scattered blade strokes: x = height, y = tint id
     vec2 r=vec2(0.); for(int k=0;k<5;k++){ float N=n+float(k)*3.; vec2 p=uv*N,i=floor(p),f=fract(p);
@@ -44,7 +45,7 @@ export function bakeGround(renderer, size) {
     if(l==4){ float r=pfbm(vec2(uv.x*5.+pfbm(uv*3.,vec2(3.),3)*1.6,uv.y*22.),vec2(5.,22.),2),m=pfbm(uv*40.,vec2(40.),3),b=pfbm(uv*4.,vec2(4.),4); vec3 v=pvor(uv*34.,vec2(34.)); float s=step(.94,v.z)*smoothstep(.3,.1,v.x); x=vec4(s,v.z,m,b); return r*.35+m*.18+b*.3+s*.4; }
     vec2 b=blades(uv,22.,77.,1.15,.05); vec3 v=pvor(uv*13.,vec2(13.)); float m=pfbm(uv*7.,vec2(7.),5),c=step(.86,v.z)*smoothstep(.34,.08,v.x); x=vec4(b,m,c); return b.x*.4+m*.45+c*.6; }
   `;
-  const albedo = bakeLayers(renderer, size, 6, H + /* glsl */`
+  let albedo = bakeLayers(renderer, size, 6, H + /* glsl */`
   vec4 bake(vec2 uv,int l){ vec4 x; float h=H(uv,l,x); vec3 c;
     if(l==0){ c=mix(vec3(.028,.040,.012),mix(vec3(.052,.088,.020),vec3(.118,.140,.038),x.y),smoothstep(.05,.75,x.x)); c=mix(c,vec3(.17,.145,.065)*(.45+.6*x.x),step(.84,x.y)*.75); c*=.78+.5*x.w; }
     else if(l==1){ c=mix(vec3(.072,.056,.026),mix(vec3(.205,.158,.076),vec3(.36,.29,.155),x.y),smoothstep(.02,.7,x.x)); c=mix(c,vec3(.10,.115,.036),step(.8,x.y)*.6); c*=.72+.55*x.z; }
@@ -53,12 +54,18 @@ export function bakeGround(renderer, size) {
     else if(l==4){ c=mix(vec3(.235,.178,.112),vec3(.36,.285,.19),x.z*.55+x.w*.5); c=mix(c,vec3(.5,.46,.4)*(.45+.55*fract(x.y*31.)),x.x); }
     else { c=mix(vec3(.050,.034,.020),mix(vec3(.13,.080,.042),vec3(.235,.155,.085),x.y),smoothstep(.02,.7,x.x)); c=mix(c,vec3(.10,.065,.04),x.w); c*=.65+.7*x.z; }
     return vec4(sqrt(clamp(c,0.,1.)),clamp(h,0.,1.)); }`);
-  const normal = bakeLayers(renderer, size, 6, 'uniform sampler2DArray src; uniform float px;\n' + /* glsl */`
+  // photographed detail laid into the same layers: each photo is levelled, then re-tinted to the painted layer's own average
+  const P = ['leafy_grass', 'withered_grass', 'gravelly_sand', 'rock_face_03', 'sparse_grass'].map((n) => photo(n)), use = photos && P.every(Boolean), pu = {}, pd = use ? P.map((p, i) => { pu['d' + i] = { value: p.diff }; pu['n' + i] = { value: p.nor }; return `uniform sampler2D d${i};`; }).join('') : '', pn = use ? P.map((p, i) => `uniform sampler2D n${i};`).join('') : '', pick = (k) => `vec3 ph(vec2 u,int l,float b){ if(l==0) return b<0.?texture(${k}0,u).rgb:textureLod(${k}0,u,b).rgb; if(l==1) return b<0.?texture(${k}1,u).rgb:textureLod(${k}1,u,b).rgb; if(l==2||l==4) return b<0.?texture(${k}2,l==4?u.yx+.37:u).rgb:textureLod(${k}2,l==4?u.yx+.37:u,b).rgb; if(l==3) return b<0.?texture(${k}3,u).rgb:textureLod(${k}3,u,b).rgb; return b<0.?texture(${k}4,u).rgb:textureLod(${k}4,u,b).rgb; }`;
+  if (use) { const gen = albedo; albedo = bakeLayers(renderer, size, 6, 'uniform sampler2DArray src;' + pd + pick('d') + /* glsl */`
+  vec4 bake(vec2 uv,int l){ vec4 g=texture(src,vec3(uv,float(l))); vec3 gl=g.rgb*g.rgb,ga=textureLod(src,vec3(uv,float(l)),20.).rgb; ga*=ga; vec3 W=vec3(.3,.5,.2),pa=ph(uv,l,20.),p=ph(uv,l,-1.)/pa; float lo=dot(ph(uv,l,5.5),W)/dot(pa,W),lv=l==3?.35:.75; p*=mix(1.,1./max(lo,.3),lv); float y=dot(p,W); p=max(vec3(0.),mix(vec3(y),p,l==0?.8:l==3?.75:.6)); float ct=l==4?.7:l==2?1.15:1.; p=pow(p,vec3(ct));
+    vec3 tint=l==3?mix(ga,pa*dot(ga,W)/dot(pa,W),.45):ga; vec3 c=mix(gl,tint*p*(l==0?1.12:1.),l==0?.72:l==2?.7:.86); float h=mix(g.a,clamp(.5+(y-1.)*.55,0.,1.),.7); return vec4(sqrt(clamp(c,0.,1.)),h); }`, { src: { value: gen }, ...Object.fromEntries(Object.entries(pu).filter((e) => e[0][0] === 'd')) }); gen.dispose(); }
+  const normal = bakeLayers(renderer, size, 6, (use ? pn + pick('n') : '') + 'uniform sampler2DArray src; uniform float px;\n' + /* glsl */`
   vec4 bake(vec2 uv,int l){ float L=float(l),h=texture(src,vec3(uv,L)).a; vec2 e=vec2(px,0.);
     float k=l==3?9.:l==2?6.:l==4?3.:5.5;
     vec2 g=vec2(texture(src,vec3(uv+e.xy,L)).a-texture(src,vec3(uv-e.xy,L)).a,texture(src,vec3(uv+e.yx,L)).a-texture(src,vec3(uv-e.yx,L)).a)*k*${(size / 1024).toFixed(2)};
-    vec3 n=normalize(vec3(-g,1.)); float avg=0.; for(int i=0;i<8;i++){ float a=float(i)*.785; avg+=texture(src,vec3(uv+vec2(cos(a),sin(a))*px*7.,L)).a; } float ao=clamp(1.-(avg/8.-h)*1.9,.25,1.);
-    float r=l==3?.86:l==4?.93:l==0?.80:.94; return vec4(n.xy*.5+.5,clamp(r-h*.08,0.,1.),ao); }`, { src: { value: albedo }, px: { value: 1 / size } });
+    vec3 n=normalize(vec3(-g${use ? '*.35' : ''},1.)); ${use ? 'vec3 pn=ph(uv,l,-1.)*2.-1.; if(l==4) pn.xy=pn.yx; n=normalize(vec3(n.xy+pn.xy*(l==3?1.5:1.25),1.));' : ''} float avg=0.; for(int i=0;i<8;i++){ float a=float(i)*.785; avg+=texture(src,vec3(uv+vec2(cos(a),sin(a))*px*7.,L)).a; } float ao=clamp(1.-(avg/8.-h)*1.9,.25,1.);
+    float r=l==3?.86:l==4?.93:l==0?.80:.94; return vec4(n.xy*.5+.5,clamp(r-h*.08,0.,1.),ao); }`, { src: { value: albedo }, px: { value: 1 / size }, ...(use ? Object.fromEntries(Object.entries(pu).filter((e) => e[0][0] === 'n')) : {}) });
+  if (use) for (const p of P) { p.diff.dispose(); p.nor.dispose(); } // frees the GPU copies; three uploads again if anyone else draws with them
   return { albedo, normal };
 }
 

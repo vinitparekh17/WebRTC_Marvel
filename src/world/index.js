@@ -17,7 +17,7 @@ export function createWorld(ctx0) {
   const root = new THREE.Group(); root.name = 'world'; ctx0.scene.add(root); const ctx = { ...ctx0, scene: root };
   const { track, renderer, quality } = ctx, log = [], T = (n, f) => { const t = performance.now(), r = f(); log.push(`${n} ${(performance.now() - t).toFixed(0)}ms`); return r; };
   const field = T('field', () => createField(track)), control = createControl();
-  const res = quality.textures >= 1024 ? 1024 : 512, tex = T('bake', () => ({ ground: bakeGround(renderer, res), noise: bakeNoise(renderer), water: bakeWater(renderer, 512) }));
+  const res = quality.textures >= 1024 ? 1024 : 512, tex = T('bake', () => ({ ground: bakeGround(renderer, res, quality.textures >= 1024), noise: bakeNoise(renderer), water: bakeWater(renderer, 512) }));
   control.fill(1, (x, z) => { const f = field.beyond(x, z); return f > 900 ? 0 : smoothstep(34, 4, f) * (0.5 + fbm(x * 0.02, z * 0.02, 3) * 0.8); });
   const plan = createPlan(field, track);
   for (const g of VINEYARDS) control.fill(3, (x, z, v) => Math.max(v, x > g.x0 && x < g.x1 && z > g.z0 && z < g.z1 && plan.free(x, z, 1) ? 1 : 0));
