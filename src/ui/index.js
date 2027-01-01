@@ -81,7 +81,7 @@ export function createUI(ctx) {
   /** A line on a player's own phone. Only needed when that is the screen they are watching. */
   const tell = (p, text, kind, secs) => { if (game.streams.some((v) => v.player === p)) input.notice?.(p, text, kind, secs); };
   const EVENTS = { // race module event -> [text, tone], shown to the car it concerns unless `all`
-    fastestLap: (e, own) => [`Fastest lap ${lapTime(e.lapTime)}${own ? '' : ', ' + e.car.driver.short}`, 'teal', true], penalty: (e) => [`${e.seconds} second penalty: ${String(e.reason).toLowerCase()}`, 'amber'], trackLimits: (e) => [`Lap time deleted, warning ${e.warnings} of ${e.max}`, 'amber'],
+    fastestLap: (e, own) => [`Fastest lap ${lapTime(e.lapTime)}${own ? '' : ', ' + e.car.driver.short}`, 'teal', true], penalty: (e) => [`${e.seconds} second penalty: ${String(e.reason).toLowerCase()}`, 'amber'], trackLimits: (e) => [!e.counts || !e.max ? 'Lap time deleted' : `Lap time deleted, warning ${e.warnings} of ${e.max}`, 'amber'],
     drsEnabled: () => ['DRS enabled', 'teal', true], lastLap: () => ['Last lap', '', true], reset: () => ['Car returned to the track', 'quiet'],
   };
   /** The driver help noticed the player doing something well. Said a few times per race, so the lesson lands and then stays out of the way. */

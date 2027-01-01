@@ -19,7 +19,12 @@ export function drawGrid(drivers, pool, count, seed) {
 }
 
 /** One driver's day. pace: overall; arc > 0 comes alive late, < 0 is quick early and fades; start: how the opening lap goes; errors: how often a corner goes wrong. */
-export function driverForm(driver, seed) {
+export function driverForm(driver, seed, slot = 6) {
   const r = stream(seedFor(seed, 2000 + driver.number)), aggression = Math.max(0.25, Math.min(1, (driver.aggression ?? 0.6) + bell(r) * 0.25));
-  return { pace: bell(r) * 0.045, arc: bell(r) * 0.035, start: bell(r), errors: 0.6 + r() * 0.9, aggression };
+  // tyres, chosen before the start: soft (< 0) is quick early and falls away, hard (> 0) comes good late. Cars at the front mostly qualified on softs; those behind mostly gamble on the long run
+  const soft = r() < 0.72 - 0.44 * Math.min(1, slot / 7), tyre = (soft ? -1 : 1) * (0.022 + r() * 0.022);
+  return { tyre, pace: bell(r) * 0.045, arc: bell(r) * 0.035, start: bell(r), errors: 0.6 + r() * 0.9, aggression };
 }
+
+/** How tyre choice plays out over a race, `x` 0..1: hard tyres are a little slow for the first third, level near half distance and clearly better at the end. Multiplied by form.tyre. */
+export const tyreLife = (x) => (x < 0.3 ? -0.45 : x < 0.75 ? -0.45 + ((x - 0.3) / 0.45) * 1.35 : 0.9);

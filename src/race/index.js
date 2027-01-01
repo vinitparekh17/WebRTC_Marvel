@@ -1,19 +1,22 @@
 // Race control: start lights, timing, order, gaps, DRS permission, flags, track limits, finish. Pure logic, runs headless.
 // race.events holds recent {id, type, car, time, ...}; ids only grow, so several consumers can each remember the last id they handled.
 // Types: light {n}, lightsOut, jumpStart, sector {index, sectorTime, best}, lap {lap, lapTime, valid, personalBest}, fastestLap {lapTime}, overtake {other, position},
-//        trackLimits {warnings}, penalty {seconds, reason}, contact {strength, other, kind}, drsEnabled, drs {open}, yellow {on}, wrongWay {on}, reset, lastLap, chequered, finish {position}, classified.
+//        trackLimits {warnings, max, counts} (lap time deleted; counts: it also moved the driver nearer a penalty), penalty {seconds, reason}, contact {strength, other, kind}, drsEnabled, drs {open}, yellow {on}, wrongWay {on}, reset, lastLap, chequered, finish {position}, classified.
 const SECTORS = [0, 1 / 3, 2 / 3];
 /** detect: where the gap to the car ahead is measured; start..end: where the flap may open (metres from the line). */
 export const DRS_ZONES = [{ name: 'Main straight', detect: 3405, start: 3595, end: 392 }, { name: 'Descent', detect: 2765, start: 3022, end: 3108 }];
 /** After the flag: longest wait for a human still driving, longest wait after the first human finishes, and how long parked counts as retired (s). */
 export const CLOSE = { flag: 120, human: 45, parked: 10 };
-const CELL = 20, WARNINGS = 3;
+const CELL = 20;
+/** Track limits by difficulty. max: warnings before each 5 s penalty, 0 = the lap time is deleted and nothing more; gain: a warning counts only when the trip off the road saved time. */
+export const limitsFor = (difficulty = 1) => (difficulty < 0.25 ? { max: 0, gain: true, seconds: 0 } : difficulty < 0.5 ? { max: 6, gain: true, seconds: 5 } : { max: 3, gain: false, seconds: 5 });
 
 export function createRace({ cars, track, laps = 3, session = {}, random = Math.random }) {
   const L = track.length, NC = Math.floor(L / CELL), cs = L / NC, state = new Map(), sectorS = SECTORS.map((f) => f * L); let t = 0, eid = 0, yellowT = 0, finishers = 0;
+  const limits = limitsFor(session.difficulty), fieldT = new Float64Array(NC).fill(Infinity);
   const hold = 0.4 + random() * 2.2, FIRST = 1.2;
   const r = {
-    phase: 'grid', lights: 0, lightsOut: false, laps, time: 0, order: cars.slice(), events: [], flag: 'none', yellow: false, yellowS: -1, drsEnabled: false, drsZones: DRS_ZONES, fastestLap: null, bestSectors: [Infinity, Infinity, Infinity], results: null, leaderLap: 1, lastLap: false,
+    phase: 'grid', lights: 0, lightsOut: false, laps, time: 0, order: cars.slice(), events: [], flag: 'none', yellow: false, yellowS: -1, drsEnabled: false, drsZones: DRS_ZONES, fastestLap: null, bestSectors: [Infinity, Infinity, Infinity], results: null, leaderLap: 1, lastLap: false, trackLimits: limits,
     skipCountdown() { if (r.phase === 'grid') go(); }, step, gapBetween, gapTo: (a, b) => gapBetween(a, b),
     /** Classify right now (skip to results). Cars still running are placed by projection. Returns the rows. */
     finalise() { if (r.phase !== 'finished') { if (r.phase === 'grid') go(); r.flag = 'chequered'; r.yellow = false; conclude(); } return r.results; },
@@ -25,11 +28,17 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
   for (const c of cars) {
     c.timing = { lap: 1, lapTime: 0, lastLap: 0, bestLap: 0, sector: 1, sectors: [0, 0, 0], bestSectors: [0, 0, 0], lastSectors: [0, 0, 0], gapAhead: 0, gapBehind: 0, gapLeader: 0, lapsDown: 0, penalties: 0, warnings: 0, valid: true, finishTime: 0, totalTime: 0, wrongWay: false, gridPosition: c.id + 1, lapTimes: [] };
     c.finished = false; c.lap = 1; c.wrongWay = false; c.drsAvailable = false;
-    state.set(c, { prog: c.s > L / 2 ? c.s - L : c.s, lastS: c.s, done: 0, lapStart: 0, sectorStart: 0, sector: 0, pass: new Float64Array(NC).fill(-1), passN: new Float64Array(NC).fill(-1e9), cell: -1e9, armed: [false, false], offT: 0, offV: 0, offPushed: false, wrongT: 0, hit: null, resets: c.resets || 0, slowT: 0, idleT: 0, pos: c.position, pend: null, x0: c.pos.x, z0: c.pos.z, drs: false });
+    state.set(c, { prog: c.s > L / 2 ? c.s - L : c.s, lastS: c.s, done: 0, lapStart: 0, sectorStart: 0, sector: 0, pass: new Float64Array(NC).fill(-1), passN: new Float64Array(NC).fill(-1e9), cell: -1e9, own: new Float64Array(NC).fill(Infinity), dirty: 0, check: null, armed: [false, false], offT: 0, offV: 0, offPushed: false, wrongT: 0, hit: null, resets: c.resets || 0, slowT: 0, idleT: 0, pos: c.position, pend: null, x0: c.pos.x, z0: c.pos.z, drs: false });
   }
   const emit = (type, car = null, extra) => { const e = { id: ++eid, type, car, time: r.time, raceTime: r.time, ...extra }; r.events.push(e); if (r.events.length > 80) r.events.splice(0, r.events.length - 60); return e; };
   const penalise = (c, seconds, reason) => { c.timing.penalties += seconds; emit('penalty', c, { seconds, reason }); };
   r.penalise = penalise;
+  function warn(c, late) { const T = c.timing; if (T.warnings > limits.max) { penalise(c, limits.seconds, 'Track limits'); T.warnings = 0; } else emit('trackLimits', c, { warnings: T.warnings, max: limits.max, counts: true, late }); }
+  /** Seconds won between cells a and b against this car's own best clean run there, or the field's where it has none yet. */
+  function savedTime(q, a, b) {
+    const i = ((a % NC) + NC) % NC, j = ((b % NC) + NC) % NC; if (q.passN[i] !== a || q.passN[j] !== b) return 0; let ref = 0;
+    for (let n = a; n < b; n++) { const k = ((n % NC) + NC) % NC; ref += Number.isFinite(q.own[k]) ? q.own[k] : fieldT[k]; } return Number.isFinite(ref) ? ref - (q.pass[j] - q.pass[i]) : 0;
+  }
   function go() { r.phase = 'racing'; r.lightsOut = true; r.lights = 0; r.time = 0; r.flag = 'green'; for (const c of cars) { const q = state.get(c); q.x0 = c.pos.x; q.z0 = c.pos.z; } emit('lightsOut'); }
 
   /** Seconds between b and the car a ahead of it on the road: when did a pass where b is now? */
@@ -76,7 +85,10 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
       const q = state.get(c), T = c.timing; let d = c.s - q.lastS; if (d > L / 2) d -= L; else if (d < -L / 2) d += L; q.lastS = c.s; q.prog += d; c.progress = q.prog;
       const when = (target) => now - dt * Math.min(1, Math.max(0, (q.prog - target) / Math.max(1e-6, d)));
       // time stamps along the lap: the source of every gap
-      if (d > 0) { const n = Math.floor(q.prog / cs); if (n > q.cell) { const i = ((n % NC) + NC) % NC; q.pass[i] = when(n * cs); q.passN[i] = n; q.cell = n; } }
+      if (d > 0) { const n = Math.floor(q.prog / cs); if (n > q.cell) { const i = ((n % NC) + NC) % NC; q.pass[i] = when(n * cs); q.passN[i] = n; q.cell = n;
+        const h = (i + NC - 1) % NC; if (q.passN[h] === n - 1) { const dur = q.pass[i] - q.pass[h]; if (!q.offT && n > q.dirty) { q.own[h] = Math.min(q.own[h], dur); fieldT[h] = Math.min(fieldT[h], dur); } }
+        if (q.check && n >= q.check.b) { const k = q.check; q.check = null; if (!c.finished && savedTime(q, k.a, n) > 0.05) { T.warnings++; warn(c, true); } }
+      } }
       if (!c.finished) {
         T.lapTime = now - q.lapStart;
         // sector lines, then the finish line; only in order and only forwards
@@ -95,12 +107,12 @@ export function createRace({ cars, track, laps = 3, session = {}, random = Math.
       // track limits: the whole car well beyond the white line, judged when the car comes back
       const half = track.half[c.trackIndex], over = Math.abs(c.lateral) - half > 1.35;
       if (c.lastHit && c.lastHit !== q.hit) { q.hit = c.lastHit; q.hitT = now; emit('contact', c, { strength: c.lastHit.strength, kind: c.lastHit.kind, other: cars.find((o) => o.id === c.lastHit.other) || null }); }
-      if (over) { if (!q.offT) { q.offV = c.speed; q.offPushed = now - (q.hitT ?? -9) < 2.5; q.offMax = 0; } q.offT += dt; q.offMax = Math.max(q.offMax, Math.abs(c.lateral) - half); }
+      if (over) { if (!q.offT) { q.offV = c.speed; q.offPushed = now - (q.hitT ?? -9) < 2.5; q.offMax = 0; q.offProg = q.prog; } q.offT += dt; q.offMax = Math.max(q.offMax, Math.abs(c.lateral) - half); }
       else if (q.offT) {
         if (q.offT > 0.12 && c.speed > q.offV * 0.72 && c.speed > 18 && !q.offPushed && !c.finished && now > 6 && c.resets === q.resets) {
-          T.warnings++; T.valid = false; if (T.warnings > WARNINGS) { penalise(c, 5, 'Track limits'); T.warnings = 0; } else emit('trackLimits', c, { warnings: T.warnings, max: WARNINGS });
+          T.valid = false; if (limits.gain) { if (limits.max) q.check = { a: Math.floor(q.offProg / cs) - 1, b: Math.floor(q.prog / cs) + 4 }; emit('trackLimits', c, { warnings: T.warnings, max: limits.max, counts: false }); } else { T.warnings++; warn(c, false); }
         }
-        q.offT = 0;
+        q.offT = 0; q.dirty = Math.floor(q.prog / cs) + 4;
       }
       if (c.resets !== q.resets) { q.resets = c.resets; T.valid = false; emit('reset', c); }
       // wrong way

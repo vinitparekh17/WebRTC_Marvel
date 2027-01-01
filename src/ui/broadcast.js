@@ -1,6 +1,6 @@
 // Live television graphics for the broadcast pane. No gauges: this pane tells the story of the whole race.
 // Same interface as createHud: {el, view, layout, say, big, update, destroy}.
-import { h, lapTime, visible, onColor } from './dom.js'; import { trackShape, trackSvg } from './trackmap.js'; import { MARK } from './brand.js';
+import { h, lapTime, visible, onColor } from './dom.js'; import { trackShape, trackSvg } from './trackmap.js'; import { MARK } from './brand.js'; import { P } from '../physics/params.js';
 const SEAT = ['var(--orange)', 'var(--teal)'], ROW = 28;
 
 export function createBroadcast({ root, track, view, game }) {
@@ -16,6 +16,8 @@ export function createBroadcast({ root, track, view, game }) {
   const el = h('div.hud.tv', null, tower, lower, battle, mapEl, h('div.tc', null, gantry), bug, big); root.append(el);
 
   let slow = 9, feat = null, featT = 0, lowerT = 0, rival = null, rivalT = 0, hist = [], bugT = 0, queue = [], bigT = 0, small = false, swapT = 0, toLeader = false, u = 1, grid0 = race.phase === 'grid', winner = false;
+  /** Real lengthwise overlap: at speed a gap of 0.2 s is still more than two car lengths. */
+  const alongside = (a, b) => { let d = Math.abs(a.s - b.s); d = Math.min(d, track.length - d); return d < 2 * P.halfL - 0.4 && Math.abs(a.lateral - b.lateral) > 1; };
   const gapTo = (b) => b.timing?.gapAhead ?? NaN;
   function layout(W, H) { const [x, y, w, hh] = view.rect; el.style.cssText += `;left:${x * W}px;top:${y * H}px;width:${w * W}px;height:${hh * H}px`; small = hh < 0.9; u = small ? Math.max(0.6, Math.min((hh * H - 16) / (100 + cars.length * ROW), (w * W) / 1350)) : Math.max(0.62, Math.min((w * W) / 1500, (hh * H) / 860)); el.style.setProperty('--u', u + 'px'); el.classList.toggle('half', small); list.style.height = `calc(var(--u) * ${cars.length * ROW})`; }
   function say(text, kind = '', t = 4, team = '') { if (queue.length < 3) queue.push({ text, kind, t, team }); }
@@ -33,11 +35,12 @@ export function createBroadcast({ root, track, view, game }) {
     /* who is on screen: wait until a shot has settled, so quick cuts do not flash names */
     const shot = view.shot, c = shot?.car || view.car, r = shot?.rival && !shot.rival.finished && !c.finished ? shot.rival : null; if (!c) return;
     if (c !== feat) { featT += dt; if (featT > 0.5) feature(c); } else { featT += dt; lowerT -= dt; if (lowerT < -16) lowerT = 6.5; }
+    on(el, 'onb', shot?.kind === 'board' || shot?.kind === 'rear');
     if (r !== rival) { rival = r; rivalT = 0; hist = []; } else if (r) rivalT += dt;
     const fight = rival && rivalT > 0.6 && !grid && Math.abs(c.position - r.position) === 1;
     if (fight) {
       const [f, b] = c.position < r.position ? [c, r] : [r, c], g = gapTo(b); row(f, A); row(b, B); put(gapN, Number.isFinite(g) ? g.toFixed(2) : ''); hist.push([race.time, g]); while (hist.length > 2 && race.time - hist[0][0] > 6) hist.shift();
-      const d = hist.length > 8 ? g - hist[0][1] : 0, s = g < 0.25 ? 'Side by side' : d < -0.06 ? 'Closing' : d > 0.06 ? 'Pulling away' : 'Holding'; put(trend, s); trend.className = s === 'Closing' || s === 'Side by side' ? 'hot' : ''; battle.style.setProperty('--gap', Math.min(1, Math.max(0.06, g / 1.6)).toFixed(3));
+      const d = hist.length > 8 ? g - hist[0][1] : 0, s = alongside(f, b) ? 'Side by side' : g < 0.25 ? 'Nose to tail' : d < -0.06 ? 'Closing' : d > 0.06 ? 'Pulling away' : 'Holding'; put(trend, s); trend.className = s === 'Closing' || s === 'Side by side' || s === 'Nose to tail' ? 'hot' : ''; battle.style.setProperty('--gap', Math.min(1, Math.max(0.06, g / 1.6)).toFixed(3));
     }
     on(battle, 'show', fight && !winner); const T = c.timing || {}; on(lower, 'show', feat && lowerT > 0 && !fight);
     put(fact, c.finished ? `Finished ${ord(c.position)}` : grid ? `Starts ${ord(c.position)}` : c.position === 1 ? 'Race leader' : `${ord(c.position)}, ${Number.isFinite(T.gapAhead) ? Math.abs(T.gapAhead).toFixed(1) : '-'} s behind ${race.order[c.position - 2]?.driver.short || ''}`);

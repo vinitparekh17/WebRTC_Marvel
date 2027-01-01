@@ -99,8 +99,8 @@ export function createInput(ctx = {}) {
     for (const k of EDGE) { o[k] = p.pend[k] > 0; if (o[k]) p.pend[k]--; }
     o.boostHeld = boost; o.steerAngle = undefined; const car = carOf(p.index);
     if (car && !car.assists.autoDrive && !car.finished) { // arcade presets: the throttle is automatic, and in Easy the steering too
-      if (easy && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.easy(car, game.cars, game.track, o, FIXED_DT, help, game.session?.difficulty); else if ((gas || easy) && !thr) o.throttle = brk > 0.05 ? 0 : p.pilot.autoThrottle(car, game.track, car.assists.lift !== false);
-      if (!easy && (p.device === 'phone' && p.phone ? help : car.assists.brake) && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.brakeHelp(car, game.track, o, FIXED_DT); // each phone carries its own switch
+      if (easy && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.easy(car, game.cars, game.track, o, FIXED_DT, help, game.session?.difficulty); else if ((gas || easy) && !thr) o.throttle = brk > 0.05 ? 0 : p.pilot.autoThrottle(car, game.track, car.assists.lift !== false, game.session?.difficulty);
+      if (!easy && (p.device === 'phone' && p.phone ? help : car.assists.brake) && !(brk > 0.5 && (car.speed < 1 || car.gear < 0))) p.pilot.brakeHelp(car, game.track, o, FIXED_DT, game.session?.difficulty); // each phone carries its own switch
     }
     // hold to reset: physics times the hold. Once the car has been put back, the button must come up before it counts again.
     if (!reset || !car) { p.fired = false; p.resets = car?.resets; } else if (!p.fired && car.resets !== p.resets) { p.fired = true; p.pilot.reset(); }

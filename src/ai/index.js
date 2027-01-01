@@ -3,7 +3,7 @@
 // w = -1..0..+1 blends between them, and lateral bounds derived from neighbours keep a car's width of room.
 import { P } from '../physics/params.js';
 import { getLines, getRacingLine, easedSpeeds } from './line.js';
-import { driverForm } from './form.js';
+import { driverForm, tyreLife } from './form.js';
 export { getRacingLine };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
 const mulberry = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -11,15 +11,17 @@ const ERR = { cost: 0.1, wide: 1.2 }; // a scruffy corner: early on the brakes, 
 const WAVE = 0.03; // how much a driver's effort swings through a race
 const SEP0 = 2.45; // centre to centre room given to a car alongside
 /** What difficulty 0..1 means at the wheel: corner speed, share of the car's braking used, and throttle opening. Same car, same grip, same power. */
+/** Difficulty to bot pace. Straight through, except that Casual (0.35) sits a little nearer Club than its number says, so that a tidy driver has a race there. */
+const CASUAL = 0.475, paceOf = (d) => (d <= 0.1 || d >= 0.6 ? d : d < 0.35 ? 0.1 + ((d - 0.1) / 0.25) * (CASUAL - 0.1) : CASUAL + ((d - 0.35) / 0.25) * (0.6 - CASUAL));
 const ease = (d) => { const q = 1 - clamp(d, 0, 1); return { corner: 1 - 0.2 * q - 0.045 * q * q, brake: 1 - 0.42 * q - 0.18 * q * q, throttle: 1 - 0.2 * q - 0.1 * q * q }; };
 
 export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (Math.random() * 1e9) | 0 }) {
   const L = getLines(track), N = track.N, len = track.length, rnd = mulberry(seed ^ (driver.number * 7919)), out = { steer: 0, throttle: 0, brake: 0, gearUp: false, gearDown: false, drs: false, boost: false, steerAngle: 0, reverse: false, reset: false };
-  const skill = driver.skill ?? 0.93, form = driverForm(driver, seed), aggr = form.aggression; // some days are better than others
-  const Q = ease(Math.round(difficulty * 40) / 40), E = easedSpeeds(track, Q.corner, Q.brake), own = 0.981 + (skill - 0.93) * 0.16 + form.pace, pace = Q.corner * own;
+  const skill = driver.skill ?? 0.93, form = driverForm(driver, seed, car.id), aggr = form.aggression; // some days are better than others
+  const Q = ease(Math.round(paceOf(difficulty) * 40) / 40), E = easedSpeeds(track, Q.corner, Q.brake), own = 0.981 + (skill - 0.93) * 0.16 + form.pace, pace = Q.corner * own;
   const reaction = 0.24 + rnd() * 0.12 + (1 - skill) * 0.6 + (1 - difficulty) * 0.15 - form.start * 0.14;
   const ai = {
-    w: 0, wT: 0, shift: 0, lastClock: -1, tick: (rnd() * 6) | 0, target: null, side: 0, attackT: 0, defended: false, defendT: 0, state: 'race', lo: -99, hi: 99, vCap: 999, wob: 0, wobT: 0, noise: 0, mistake: 0, mistakeKind: 0, nextMistake: 20 + rnd() * 60, arcAt: -1, capDec: 0, ease: 0, slip: 0, rate: own, press: 0, concede: false, giveT: 0, giveSide: 0, startT: 0, followT: 0, pace, yieldT: 0, by: null, byY: 0, byLo: -99, byHi: 99, wave: rnd() - 0.5, waveT: 12 + rnd() * 30, push: 0, jamT: 0, jamN: 0, revT: 0, lostT: 0, gapF: 99, gapB: 99, band: 1,
+    w: 0, wT: 0, shift: 0, lastClock: -1, tick: (rnd() * 6) | 0, target: null, side: 0, attackT: 0, defended: false, defendT: 0, state: 'race', lo: -99, hi: 99, vCap: 999, wob: 0, wobT: 0, noise: 0, mistake: 0, mistakeKind: 0, nextMistake: 20 + rnd() * 60, arcAt: -1, life: 0, capDec: 0, ease: 0, slip: 0, rate: own, press: 0, concede: false, giveT: 0, giveSide: 0, startT: 0, followT: 0, pace, yieldT: 0, by: null, byY: 0, byLo: -99, byHi: 99, wave: rnd() - 0.5, waveT: 12 + rnd() * 30, push: 0, jamT: 0, jamN: 0, revT: 0, lostT: 0, gapF: 99, gapB: 99, band: 1,
   };
   const at = (arr, i, f) => arr[i] + (arr[(i + 1) % N] - arr[i]) * f;
   const angAt = (arr, i, f) => { const a = arr[i]; return a + wrap(arr[(i + 1) % N] - a) * f; };
@@ -171,20 +173,20 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     if (!nose || car.speed < 3) ai.vCap = Math.max(ai.vCap, nose ? 2.5 : 8); // never talk each other to a standstill
     if (obs.length) bypass(cars, v, i); else ai.by = null;
     if (ai.by) ai.wT = ai.w; // one sideways plan at a time: no changing lanes for a fight while going round a stopped car
-    ai.arcAt = race && race.laps ? clamp(((car.progress || 0) / (Math.min(race.laps, 20) * len)) * 2 - 1, -1, 1) : 0;
+    ai.arcAt = race && race.laps ? clamp(((car.progress || 0) / (Math.min(race.laps, 20) * len)) * 2 - 1, -1, 1) : 0; ai.life = race && race.laps ? tyreLife((ai.arcAt + 1) / 2) : 0;
     pacing(cars, race);
     ai.attack = attack || (ahead && dA < 62); ai.defend = defend || dB < 22; ai.lap1 = lap1; ai.side2 = !!(sideL || sideR);
     ai.state = cool ? 'cooldown' : ai.target ? 'attack' : defend ? 'defend' : sideL || sideR ? 'sideBySide' : ai.followT > 0.5 ? 'follow' : 'race';
   }
 
   /** Below difficulty 0.5 only, and only through how hard the driver tries: cars ahead of the nearest human ease off, the further ahead the more, so a slower player is not simply streamed past and left;
-   *  cars well behind push up to 2 % more. At 0.1 (Beginner) that is up to 18 % of corner speed, at 0.35 (Casual) 4 %, from 0.5 up nothing. Grip and power are never touched,
+   *  cars more than 4 s behind push, by up to 12 % at 0.1 and 1 % at 0.35, so a tidy driver is chased home rather than left alone. At 0.1 (Beginner) that is up to 18 % of corner speed, at 0.35 (Casual) 2 %, from 0.5 up nothing. Grip and power are never touched,
    *  a car that is fighting another keeps its pace, and the change comes in over several seconds so nobody is seen to brake for the player. */
   function pacing(cars, race) {
     const amount = clamp(1 - difficulty / 0.5, 0, 1); let to = 1;
     if (amount && race && race.phase === 'racing' && race.time > 12 && !car.isPlayer) {
       let near = 1e9; for (const o of cars) if (o.isPlayer && !o.finished) { const g = ((car.progress || 0) - (o.progress || 0)) / 48; if (Math.abs(g) < Math.abs(near)) near = g; }
-      if (near < 1e8) to = near > -0.5 ? 1 - 0.25 * amount ** 1.5 * clamp((near + 0.5) / 5, 0, 1) : 1 + 0.02 * amount * clamp((-near - 2) / 6, 0, 1);
+      if (near < 1e8) to = near > -0.5 ? 1 - 0.29 * amount ** 2.2 * clamp((near + 0.5) / 5, 0, 1) : 1 + 0.22 * amount ** 2.8 * clamp((-near - 4) / 5, 0, 1);
     }
     ai.band += clamp(to - ai.band, -0.0008, 0.0008);
   }
@@ -221,8 +223,8 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
     ai.waveT -= dt; if (ai.waveT <= 0) { ai.wave = ai.wave > 0 ? -(0.3 + rnd() * 0.7) : 0.3 + rnd() * 0.7; ai.waveT = 18 + rnd() * 34; } ai.push += (ai.wave - ai.push) * dt * 0.5;
     let pf0 = 1; // leading with nobody close behind: win at the slowest speed that will do and save the tyres, whoever is second
     const lone = race && race.time > 25 && car.position === 1 && ai.behindGap > 50 && !car.isPlayer; ai.ease += ((lone ? 1 : 0) - ai.ease) * dt * 0.3; pf0 = 1 - 0.035 * ai.ease;
-    ai.rate = own * (1 + WAVE * ai.push) * (1 + form.arc * ai.arcAt);
-    let pf = pf0 * own * (1 + WAVE * ai.push) * ai.band * (1 + ai.noise * 0.004) * (car.finished ? 0.62 : 1); if (ai.lap1) pf *= 0.96 + form.start * 0.02; pf *= 1 + form.arc * ai.arcAt; ai.slip += ((ai.mistake > 0 && ai.mistakeKind === 1 ? 1 : 0) - ai.slip) * dt * 2.2; pf *= 1 - ERR.cost * ai.slip; if (ai.side2) pf *= 0.985; else if (ai.target && L.turnIn[i0] > 0) pf *= 1.024 + aggr * 0.016;
+    ai.rate = own * (1 + WAVE * ai.push) * (1 + form.arc * ai.arcAt + form.tyre * ai.life);
+    let pf = pf0 * own * (1 + WAVE * ai.push) * ai.band * (1 + ai.noise * 0.004) * (car.finished ? 0.62 : 1); if (ai.lap1) pf *= 0.96 + form.start * 0.02; pf *= 1 + form.arc * ai.arcAt + form.tyre * ai.life; ai.slip += ((ai.mistake > 0 && ai.mistakeKind === 1 ? 1 : 0) - ai.slip) * dt * 2.2; pf *= 1 - ERR.cost * ai.slip; if (ai.side2) pf *= 0.985; else if (ai.target && L.turnIn[i0] > 0) pf *= 1.024 + aggr * 0.016;
     if (race && race.yellow && race.yellowNear && race.yellowNear(car)) pf *= 0.93;
     const wear = 1 - 0.045 * car.tyreWear - Math.min(0.05, Math.abs(car.tyreTemp - 98) * 0.0006) - 0.05 * car.damage; pf *= wear;
     pf *= 1 - 0.012 * car.dirtyAir - clamp(Math.abs(e) - 0.8, 0, 2) * 0.03;
