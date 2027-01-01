@@ -15,9 +15,9 @@ export function surfaceMaterial(key, uniforms, { vPars = '', vMain = '', fPars =
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp; varying vec3 vWn;\n${vPars}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvec3 wNrm = objectNormal;\n${vMain}\n#ifdef USE_INSTANCING\nvWp = (instanceMatrix*vec4(transformed,1.0)).xyz; vWn = mat3(instanceMatrix)*wNrm;\n#else\nvWp = transformed; vWn = wNrm;\n#endif`); // all track meshes live in world space
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp; varying vec3 vWn;\n${LIB}\n${fPars}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 sCol = diffuseColor.rgb, sEmit = vec3(0.0); float sRough = 0.9, sMetal = 0.0, sSpec = 1.0; // sSpec: cavity shadowing of the highlight on rough ground\n vec3 sN = normalize(vWn);\n${body}\ndiffuseColor.rgb = max(sCol, vec3(0.0));`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 sCol = diffuseColor.rgb, sEmit = vec3(0.0); float sRough = 0.9, sMetal = 0.0, sSpec = 1.0, sGlare = 1.0; // sSpec: cavity shadowing of the highlight on rough ground\n vec3 sN = normalize(vWn);\n${body}\ndiffuseColor.rgb = max(sCol, vec3(0.0));`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(sRough, 0.04, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = sMetal;')
-      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(sN, 0.0)).xyz);').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= sSpec; material.specularColorBlended *= sSpec; material.specularF90 *= sSpec;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = sEmit;');
+      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(sN, 0.0)).xyz);').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= sSpec; material.specularColorBlended *= sSpec; material.specularF90 *= sSpec;').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular *= sGlare;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = sEmit;');
   };
   return m;
 }
@@ -94,7 +94,7 @@ export function createSurface(ctx, line, tex) {
         paint += boxf(u,-3.42,-3.27,fs)*boxf(x,-1.0,1.42,fl) + boxf(u,-3.42,-2.0,fs)*boxf(x,1.27,1.42,fl); paint += boxf(u,-3.95,-3.85,fs)*boxf(lat-lc,-0.45,0.45,fl)*0.0; }
       vec2 cw = vec2(fs,fl)/0.5, cp = vec2(sl,lat)/0.5; float chk = 0.5-0.5*sqw(cp.x,cw.x)*sqw(cp.y,cw.y); float zone = boxf(sl,-0.5,0.5,fs)*boxf(al,-1.0,hw-0.27,fl); c = mix(c, vec3(0.018), zone*0.9*worn); paint = max(paint*(1.0-zone), zone*chk); }
     paint = clamp(paint,0.0,1.0); vec3 pc3 = vec3(0.66,0.655,0.63)*(0.86+0.2*nf.x); pc3 = mix(pc3, vec3(0.05), rub*0.62); float pk = paint*mix(0.70,1.0,worn); c = mix(c, pc3, pk); r = mix(r, 0.52, pk); g *= 1.0-0.5*pk;
-    sCol = c; sRough = r; { float pol = full(texture2D(tNoise,vec2(lat*0.17+0.3,s*0.0045)).x), grit = full(texture2D(tNoise,p*0.31+0.5).y); sSpec = mix(0.46*(0.50+0.55*m1+0.45*m3)*(0.72+0.56*pol)*(0.80+0.40*grit)*(1.0+pch), 0.26+0.16*pol, rub)*mix(1.0,1.3,pk); r += (0.5-pol)*0.10*(1.0-rub)-(m3-0.5)*0.05; r = mix(r, 0.96, clamp(seamW,0.0,1.0)*0.5); sRough = clamp(r,0.80,1.0)-pk*0.25; sSpec *= 1.0-0.6*clamp(seamW,0.0,1.0); } sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+    sCol = c; sRough = r; { float pol = full(texture2D(tNoise,vec2(lat*0.17+0.3,s*0.0045)).x), grit = full(texture2D(tNoise,p*0.31+0.5).y); sSpec = mix(0.46*(0.50+0.55*m1+0.45*m3)*(0.72+0.56*pol)*(0.92+0.16*grit)*(1.0+pch), 0.26+0.16*pol, rub)*mix(1.0,1.3,pk); sGlare = mix((0.16+0.34*pol)*(0.55+0.9*m1)*(0.90+0.20*grit)*(1.0+pch*0.8), 0.17+0.16*pol, rub)*mix(1.0,1.5,pk)*(1.0-0.7*clamp(seamW,0.0,1.0)); r += (0.5-pol)*0.10*(1.0-rub)-(m3-0.5)*0.05; r = mix(r, 0.96, clamp(seamW,0.0,1.0)*0.5); sRough = clamp(r,0.80,1.0)-pk*0.25; sSpec *= 1.0-0.6*clamp(seamW,0.0,1.0); } sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
   const RL = LOW ? 2 : 6; /* flat facets each side of the crown */ strip((i) => { const h = t.half[i]; return Array.from({ length: RL + 1 }, (_, j) => lerp(-h, h, j / RL)); }, (i, lat, j, s) => [[s, lat, t.half[i], 0], [line.off[i], line.brake[i], clamp(Math.abs(t.curv[i]) * 80, 0, 1), 0]], road, 'road');
 
   /* ---- kerbs ---- */
@@ -136,7 +136,7 @@ export function createSurface(ctx, line, tex) {
       ac = mix(ac, tc, pt*mix(0.55,1.0,worn)); ac = mix(ac, uKb*0.8, iv*mix(0.4,1.0,worn)); ac = mix(ac, vec3(0.03), str*pr*0.6*smoothstep(0.35,0.7,texture2D(tNoise,vec2(e*0.4,s*0.007)).x)); ac = mix(ac, soil, run*0.65*smoothstep(0.34,-0.05,wd+rag*0.25)); 
       float k = clamp(pav - run*0.0,0.0,1.0); c = mix(c,ac,k); g = mix(g,ag*0.9,k); r = mix(r,mix(ar,0.72,pt),k); ao = mix(ao,1.0,k); }
     ao *= mix(0.55,1.0,smoothstep(0.0,0.8,wd)); ao *= mix(1.0,mix(0.7,1.0,smoothstep(0.0,0.18,q)),1.0-run);
-    sCol = c*ao; sRough = r; sSpec = 0.6; sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+    sCol = c*ao; sRough = r; sSpec = 0.6; sGlare = 0.28; sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
   U.uTeal = { value: new THREE.Color(TEAL) };
   for (const sd of [-1, 1]) { const K = sd > 0 ? t.kerbR : t.kerbL, W = sd > 0 ? t.wallR : t.wallL, G = sd > 0 ? t.gravelR : t.gravelL;
     const lats = (i) => { const kw = K[i] > 0.2 ? K[i] : 0, h = t.half[i], a = h + kw, b = W[i] + 1, w = [0, 0.06, 0.16, 0.35, 0.65, 1].map((u) => a + (b - a) * u); w.push(b + 0.7); return w.map((x) => sd * x); };
@@ -153,7 +153,7 @@ export function createSurface(ctx, line, tex) {
   const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); mg.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); mg.setAttribute('aA', new THREE.Float32BufferAttribute(A, 4)); mg.setIndex(ix); mg.computeBoundingSphere();
   const mark = surfaceMaterial('marks', U, { vPars: 'attribute vec4 aA; varying vec4 vA;', vMain: 'vA = aA;', fPars: 'varying vec4 vA; uniform sampler2D tNoise;', params: { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8, side: THREE.DoubleSide }, body: /* glsl */`
     float x = vA.y, st = texture2D(tNoise, vec2(x*0.09+vA.w*7.0, vA.x*0.006+vA.w)).y, sk = texture2D(tNoise, vec2(vA.w*3.0, vA.x*0.05+vA.w*5.0)).x, gr = texture2D(tNoise, vWp.xz*2.1).z; float ed = smoothstep(1.0,0.80,abs(x))*(0.65+0.5*smoothstep(0.45,0.8,abs(x)));
-    diffuseColor.a = clamp(2.3*vA.z*ed*smoothstep(0.22,0.62,st)*(0.55+0.8*sk)*(0.7+0.5*gr),0.0,0.85); sCol = vec3(0.011); sRough = 0.85; sSpec = 0.3; sN = vec3(0.0,1.0,0.0);` });
+    diffuseColor.a = clamp(2.3*vA.z*ed*smoothstep(0.22,0.62,st)*(0.55+0.8*sk)*(0.7+0.5*gr),0.0,0.85); sCol = vec3(0.011); sRough = 0.85; sSpec = 0.3; sGlare = 0.22; sN = vec3(0.0,1.0,0.0);` });
   const mm = new THREE.Mesh(mg, mark); mm.receiveShadow = true; mm.renderOrder = 1; mm.name = 'track-marks'; mm.matrixAutoUpdate = false; scene.add(mm);
 
   /* ---- painted lettering and grid numbers ---- */
