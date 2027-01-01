@@ -21,7 +21,7 @@ class Painter {
   text(str, X, Y, h, col, o = {}) { const x = this.x; x.save(); x.translate(X, Y); if (this.s < 0) x.scale(-1, 1); x.rotate(o.rot || 0); x.transform(1, 0, o.skew ?? -0.18, 1, 0, 0); x.scale((o.wide || 1), 1); x.font = `${o.w || 900} 100px ${FONT}`; x.scale(h / 72, h / 72); x.letterSpacing = `${o.track || 0}px`; x.textAlign = o.align || 'center'; x.textBaseline = 'alphabetic'; if (o.max) { const m = x.measureText(str).width * h / 72 * (o.wide || 1); if (m > o.max) x.scale(o.max / m, 1); } if (o.stroke) { x.strokeStyle = o.stroke; x.lineWidth = o.sw || 14; x.lineJoin = 'round'; x.strokeText(str, 0, 36); } x.fillStyle = col; x.fillText(str, 0, 36); x.restore(); }
   grad(x0, y0, x1, y1, stops) { const g = this.x.createLinearGradient(x0, y0, x1, y1); stops.forEach(([t, c]) => g.addColorStop(t, c)); return g; }
 }
-const SPONSORS = { aurelia: ['VANTOR', 'ORRIN & CO', 'MEZZANO'], nordlys: ['PELAGO', 'ISBRE', 'VANTOR'], kestrel: ['TRELLIS', 'OAKMERE', 'PELAGO'], voltaic: ['OHMNI', 'VANTOR', 'GRIDLINE'], mistral: ['ALTIMA PEAK', 'ORRIN & CO', 'NEVISE'], tanuki: ['HOSHI', 'TRELLIS', 'KITE LABS'] };
+const SPONSORS = { aurelia: ['VESKORIN', 'ORRIN & CO', 'MEZZANO'], nordlys: ['PELAGO', 'ISBRE', 'VESKORIN'], kestrel: ['TRELLIS', 'OAKMERE', 'PELAGO'], voltaic: ['QUILLON', 'VESKORIN', 'GRIDLINE'], mistral: ['ALTIMA PEAK', 'ORRIN & CO', 'NEVISE'], tanuki: ['HOSHI', 'TRELLIS', 'KITE LABS'] };
 
 /** Per-team artwork. Each entry paints base + graphics; decals are laid on top afterwards. ink = colour for the title sponsor on the sidepod. */
 const DESIGN = {
