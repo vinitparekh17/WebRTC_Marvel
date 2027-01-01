@@ -142,7 +142,7 @@ function aeroFactors(car, cars, L) {
     let ds = o.s - car.s; if (ds > L / 2) ds -= L; else if (ds < -L / 2) ds += L;
     if (ds < 3 || ds > 110 || o.speed < 20) continue;
     const g = ds - 5.4, dl = Math.abs(o.lateral - car.lateral), wake = 1.5 + ds * 0.03, side = clamp(1.35 - dl / wake, 0, 1); if (!side) continue;
-    const near = Math.exp(-Math.max(0, g) / 44) * side * clamp(o.speed / 50, 0, 1); tow = Math.max(tow, near); dirty = Math.max(dirty, Math.exp(-Math.max(0, g) / 17) * side);
+    const near = Math.exp(-Math.max(0, g) / 60) * side * clamp(o.speed / 50, 0, 1); tow = Math.max(tow, near); dirty = Math.max(dirty, Math.exp(-Math.max(0, g) / 17) * side);
   }
   car.slipTarget = tow; car.dirtyTarget = dirty;
 }

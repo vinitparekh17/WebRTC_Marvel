@@ -11,5 +11,5 @@ test('quicker drivers come through a slower field', () => {
 });
 test('low difficulty waits a little for a slow human and no more; high difficulty never does', () => {
   const run = (difficulty) => { const r = runRace({ seed: 3, laps: 2, cars: 4, difficulty: [0.1, difficulty, difficulty, difficulty], onStep: (st) => { st.cars[0].isPlayer = true; } }), a = r.cars.slice(1).map((c) => c.ai.debug.band); return [Math.min(...a), Math.max(...a)]; };
-  const low = run(0.15), high = run(0.6); assert.ok(low[0] >= 0.96 && low[1] <= 1.021, `${low}`); assert.deepEqual(high, [1, 1]);
+  const low = run(0.1), casual = run(0.35), high = run(0.6); assert.ok(low[0] >= 0.81 && low[1] <= 1.021, `${low}`); assert.ok(casual[0] >= 0.955 && casual[1] <= 1.01, `${casual}`); assert.deepEqual(high, [1, 1]);
 });

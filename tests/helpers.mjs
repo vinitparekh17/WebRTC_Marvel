@@ -30,8 +30,8 @@ export function analogDriver(car, pace = 0.85) {
   };
 }
 /** Whole race, headless, the same loop as core/main.js. */
-export function runRace({ seed = 1, laps = 5, difficulty = 0.8, shuffle = true, cars: n = 12, onStep, maxTime } = {}) {
-  const rnd = rng(seed), order = DRIVERS.map((_, i) => i); if (shuffle) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } order.length = n;
+export function runRace({ seed = 1, laps = 5, difficulty = 0.8, shuffle = true, grid = null, cars: n = 12, onStep, maxTime } = {}) {
+  const rnd = rng(seed), order = grid ? grid.slice() : DRIVERS.map((_, i) => i); if (shuffle && !grid) for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } order.length = n;
   const cars = order.map((d, k) => { const c = makeCar({}, track, d, k); c.placeOnGrid(k); c.ai = createDriverAI({ car: c, track, driver: DRIVERS[d], difficulty: Array.isArray(difficulty) ? difficulty[k] : difficulty, seed: seed * 1000 + d }); return c; });
   const race = createRace({ cars, track, laps, session: {}, random: rnd }), st = { cars, race, overtakes: 0, contacts: 0, hardest: 0, off: 0, spins: 0, resets: 0, limits: 0, penalties: 0, nan: 0, top: 0, wallOver: 0, gBrake: 0, gLat: 0, events: {}, ms: 0, steps: 0, t: 0 }; let last = 0; const flags = new Map(cars.map((c) => [c, {}]));
   const limit = maxTime ?? laps * 110 + 40;

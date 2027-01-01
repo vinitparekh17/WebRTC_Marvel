@@ -8,6 +8,7 @@ import { createWorld } from '../world/index.js';
 import { createCarVisual } from '../car/index.js';
 import { createCar, stepCars } from '../physics/index.js';
 import { createDriverAI } from '../ai/index.js';
+import { drawGrid, raceSeed, seedFor } from '../ai/form.js';
 import { createRace } from '../race/index.js';
 import { createFx } from '../fx/index.js';
 import { createAudio } from '../audio/index.js';
@@ -33,7 +34,7 @@ const game = {
   paused: false, time: 0, session: null, cars: [], race: null, views: [], streams: [], allViews: [], timeScale: 1, ctx, input, audio, ui, gfx, scene, track,
 };
 window.__game = game;
-let world, trackVis, fx;
+let world, trackVis, fx, raceCount = 0;
 
 /**
  * session: { mode:'single'|'versus'|'auto', laps, bots, difficulty 0..1,
@@ -44,7 +45,9 @@ game.start = (session) => {
   game.clear();
   const s = { mode: 'single', laps: 3, bots: 11, difficulty: 0.8, players: [{ driver: 0, assists: {} }], ...session };
   game.session = s;
-  const used = new Set(s.players.map((p) => p.driver)), order = DRIVERS.map((_, i) => i).filter((i) => !used.has(i)).slice(0, s.bots);
+  // one seed per race decides the grid and everyone's form: new each time, or ?seed=N, or fixed under ?manual (see ai/form.js)
+  const seed = s.seed ?? raceSeed(qs, s.attract ? 0 : raceCount++); game.seed = seed;
+  const used = new Set(s.players.map((p) => p.driver)), order = drawGrid(DRIVERS, DRIVERS.map((_, i) => i).filter((i) => !used.has(i)), s.bots, seed);
   const entries = order.map((d) => ({ driver: d, player: null }));
   // players start mid-grid so there is traffic both ahead and behind
   s.players.forEach((p, i) => entries.splice(Math.min(entries.length, s.gridSlot ?? Math.floor(entries.length / 2) + i), 0, { driver: p.driver, player: i }));
@@ -53,12 +56,12 @@ game.start = (session) => {
     const car = createCar({ id: slot, driver, team, track, assists: { abs: true, tc: true, steer: true, autoGear: true, line: false, autoDrive: s.mode === 'auto', ...(player?.assists || {}) } });
     car.playerIndex = e.player; car.isPlayer = !!player; car.inputId = player?.inputId;
     car.placeOnGrid(slot);
-    car.ai = createDriverAI({ car, track, driver, difficulty: player ? 0.9 : s.difficulty });
+    car.ai = createDriverAI({ car, track, driver, difficulty: player ? 0.9 : s.difficulty, seed: seedFor(seed, e.driver) });
     car.visual = createCarVisual({ ...ctx, team, driver, isPlayer: car.isPlayer });
     scene.add(car.visual.group);
     game.cars.push(car);
   });
-  game.race = createRace({ cars: game.cars, track, laps: s.laps, session: s });
+  let draws = 5000; game.race = createRace({ cars: game.cars, track, laps: s.laps, session: s, random: () => seedFor(seed, draws++) / 0x7fffffff });
   const players = game.cars.filter((c) => c.isPlayer).sort((a, b) => a.playerIndex - b.playerIndex);
   game.players = players; displayKey = ''; viewPool.clear(); game.relayout();
   fx?.reset(game.cars); audio.raceStart(game); game.state = 'race'; game.paused = false; ui.show('race', game);

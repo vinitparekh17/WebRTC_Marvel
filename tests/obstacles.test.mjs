@@ -21,9 +21,9 @@ test('a player who never leaves the grid does not park the field behind', () => 
   }
 });
 test('a car stopped on the road is passed at speed, and nobody is left behind it', () => {
-  for (const X of [300, 1500, 3200]) { let stop = false, hit = 0, slow = new Map(), worst = 0;
+  for (const X of [300, 520, 1500, 3200]) { let stop = false, hit = 0, slow = new Map(), worst = 0;
     const r = field({ bots: 11, slot: 0, seed: 1, maxT: X / 40 + 32, inject: (t, c) => { if (c.progress > X) stop = true; return stop ? { steer: 0, throttle: 0, brake: c.speed > 1 ? 1 : 0 } : null; }, each: (race, cars, me) => { if (!stop) return; if (me.lastHit?.kind === 'car') hit = Math.max(hit, me.lastHit.strength); for (const c of cars) if (c !== me) { const q = c.speed < 4 && race.time > 3 ? (slow.get(c) || 0) + DT : 0; slow.set(c, q); worst = Math.max(worst, q); } } });
-    console.log(`  stopped at ${X} m: longest halt ${worst.toFixed(1)} s, hardest hit on it ${hit.toFixed(1)} m/s`); assert.ok(r.others.every((c) => c.progress > r.me.progress + 50)); assert.ok(worst < 9); assert.ok(hit < 12); }
+    console.log(`  stopped at ${X} m: longest halt ${worst.toFixed(1)} s, hardest hit on it ${hit.toFixed(1)} m/s`); assert.ok(r.others.every((c) => c.progress > r.me.progress + 50)); assert.ok(worst < 6, `halted ${worst}`); assert.ok(hit < 12, `hit ${hit}`); }
 });
 test('boxed in nose to tail, a driver backs up and goes round within a few seconds', () => {
   const a = makeCar({}, track, 0, 0), b = makeCar({}, track, 1, 1); a.placeAt(1500, 0, 0); b.placeAt(1493.8, 0, 0); const ai = createDriverAI({ car: b, track, driver: DRIVERS[1], seed: 2 }), race = createRace({ cars: [a, b], track, laps: 3 }); race.skipCountdown(); race.time = 20; let t = 0, rev = false;

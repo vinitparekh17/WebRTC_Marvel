@@ -13,7 +13,7 @@ export const P = {
   // aero (N per (m/s)^2)
   drag: 0.86, down: 2.40, aeroZf: 1.75, aeroZr: -1.75, aeroBal: 0.45, aeroH: 0.32,
   drsDrag: 0.72, drsRear: 0.74,
-  power: 702e3, boostPower: 120e3, eff: 0.93, ersMJ: 3.0, harvestP: 170e3,
+  power: 702e3, boostPower: 150e3, eff: 0.93, ersMJ: 3.0, harvestP: 170e3,
   brakeT: 15200, bias: 0.56,
   idle: 4000, shiftRpm: 11850, maxRpm: 12300, launchRpm: 9500, shiftTime: 0.045, downTime: 0.07,
   topKmh: [98, 131, 165, 201, 238, 276, 318, 372], // at maxRpm
