@@ -12,7 +12,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   const vol = { master: 0.8, engine: 0.9, effects: 0.9, ambience: 0.7, music: 0.7, ui: 0.6 }, duck = { engine: 1, effects: 1, ambience: 1, music: 1, ui: 1 };
   let ownMusic = false, ctx = null, G = null, voices = [], ready = false, starting = null, paused = false, active = false, dead = false, music = null, mode = '', queued = null, lastEvent = 0, race = null, cheerAt = -9, gullAt = 5, hitAt = -9, time = 0;
   const stands = track ? STANDS.map((d) => standFrame(track, d)) : [], NV = quality?.name === 'low' ? 4 : 5; // nearest rivals on top of the players' own cars
-  const views = [0, 1].map(() => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 1, rz: 0, fx: 0, fz: 1, live: false, onboard: false })), score = new Float32Array(32), chosen = new Uint8Array(32);
+  const views = [0, 1].map(() => ({ src: null, zoom: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 1, rz: 0, fx: 0, fz: 1, live: false, onboard: false })), score = new Float32Array(32), chosen = new Uint8Array(32);
   const gain = (v, ...to) => { const g = ctx.createGain(); g.gain.value = v; for (const t of to) g.connect(t); return g; };
   const vv = (v) => v * v; // perceptual taper for sliders
 
@@ -57,12 +57,14 @@ export function createAudio({ track, quality, context = null } = {}) {
       if (e.type === 'light') UI.light(); else if (e.type === 'lightsOut') { UI.go(); cheer(1.1, now); } else if (e.type === 'penalty' && me) UI.penalty(); else if (e.type === 'fastestLap') { if (me) UI.best(); cheer(0.8, now); } else if (e.type === 'lap' && me && !e.car.finished) UI.lap(); else if (e.type === 'overtake') cheer(me || e.other?.isPlayer ? 0.9 : 0.35, now); else if (e.type === 'finish' && me) { UI.finish(); cheer(1.3, now); } else if (e.type === 'chequered') cheer(1.2, now);
     }
   }
+  // Panes only (never phone pictures). The array can be replaced at any frame, so each slot remembers which view it was. A broadcast pane is a
+  // trackside TV microphone: no car is its own, and a long lens brings the microphones closer (zoom).
   function listen(game, dt) {
     let n = 0; for (const v of game.views) { if (n > 1) break; const L = views[n++], cam = v.camera, p = cam.position, e = cam.matrixWorld.elements; cam.updateMatrixWorld();
-      const dx = p.x - L.x, dy = p.y - L.y, dz = p.z - L.z, jump = !L.live || dx * dx + dy * dy + dz * dz > 100, k = Math.min(1, dt * 14); // a cut must not chirp
+      const dx = p.x - L.x, dy = p.y - L.y, dz = p.z - L.z, tele = v.kind === 'broadcast' && !v.override, jump = !L.live || L.src !== v || dx * dx + dy * dy + dz * dz > 100, k = Math.min(1, dt * 14); L.src = v; // a cut or a new layout must not chirp
       if (jump) { L.vx = L.vy = L.vz = 0; L.cut = true; } else if (dt > 0) { const tx = dx / dt, ty = dy / dt, tz = dz / dt; if (L.cut) { L.vx = tx; L.vy = ty; L.vz = tz; L.cut = false; } else { L.vx += (tx - L.vx) * k; L.vy += (ty - L.vy) * k; L.vz += (tz - L.vz) * k; } }
-      L.x = p.x; L.y = p.y; L.z = p.z; L.rx = e[0]; L.rz = e[2]; L.fx = -e[8]; L.fz = -e[10]; L.live = true; L.car = v.car; const m = v.rig?.mode; L.onboard = !v.override && (m === 'cockpit' || m === 'tcam' || m === 'nose'); L.cock = !v.override && m === 'cockpit'; }
-    for (let i = n; i < 2; i++) views[i].live = false; return n;
+      L.x = p.x; L.y = p.y; L.z = p.z; L.rx = e[0]; L.rz = e[2]; L.fx = -e[8]; L.fz = -e[10]; L.live = true; L.car = tele ? null : v.car; L.zoom = tele ? clamp((cam.fov || 40) / 45, 0.3, 1) : 1; const m = v.rig?.mode; L.onboard = !tele && !v.override && (m === 'cockpit' || m === 'tcam' || m === 'nose'); L.cock = !v.override && m === 'cockpit'; }
+    for (let i = n; i < 2; i++) { views[i].live = false; views[i].src = views[i].car = null; } return n;
   }
   const att = (d) => 8 / (8 + Math.max(0, d - 6));
 
@@ -77,7 +79,7 @@ export function createAudio({ track, quality, context = null } = {}) {
     // gather both listeners
     let ge = 0, gc = 0, pw = 0, pan = 0, cut = 900, near = 1e9, dop = 1, on = 0;
     for (let i = 0; i < nViews; i++) {
-      const L = views[i], own = L.car === car, dx = car.renderPos.x - L.x, dy = car.renderPos.y + 0.5 - L.y, dz = car.renderPos.z - L.z, d = Math.max(0.6, Math.hypot(dx, dy, dz)), g = att(d), q = car.renderQuat, hx = 2 * (q.x * q.z + q.w * q.y), hz = 1 - 2 * (q.x * q.x + q.y * q.y), behind = -(dx * hx + dz * hz) / d; // behind = -1 when the camera looks at the tail
+      const L = views[i], own = L.car === car, dx = car.renderPos.x - L.x, dy = car.renderPos.y + 0.5 - L.y, dz = car.renderPos.z - L.z, d = Math.max(0.6, Math.hypot(dx, dy, dz)), g = att(d * L.zoom), q = car.renderQuat, hx = 2 * (q.x * q.z + q.w * q.y), hz = 1 - 2 * (q.x * q.x + q.y * q.y), behind = -(dx * hx + dz * hz) / d; // behind = -1 when the camera looks at the tail
       const tail = 0.5 - 0.5 * behind, dir = own && L.onboard ? 1 : lerp(0.62, 1, tail), side = ((dx * L.rx + dz * L.rz) / d) * smoothstep(1, 9, d) * 0.85, bias = nViews > 1 && own ? (i ? 0.3 : -0.3) : 0, a = g * dir * (own ? 1 : 0.8);
       ge += a * a; gc += g * g; pw += a; pan += (own ? side * 0.6 + bias : side) * a; cut = Math.max(cut, (own && L.onboard ? 15000 : lerp(5200, 14500, tail)) / (1 + d / 75)); if (own) on = L.onboard ? 1 : 0.45 * smoothstep(40, 8, d);
       if (d < near) { near = d; const vr = own && L.onboard ? 0 : ((car.vel.x - L.vx) * dx + (car.vel.y - L.vy) * dy + (car.vel.z - L.vz) * dz) / d; dop = C_SOUND / (C_SOUND + clamp(vr, -110, 130)); }
@@ -98,7 +100,7 @@ export function createAudio({ track, quality, context = null } = {}) {
       if (!active || !cars.length || paused) return;
       const n = listen(game, step); if (!n) return; if (game.race) events(game, now);
       // voice allocation: the players' own cars always, then whoever is loudest, with hysteresis against flapping
-      const N = Math.min(cars.length, 32); for (let i = 0; i < N; i++) { const c = cars[i]; let s = 0; for (let k = 0; k < n; k++) { const L = views[k], d = Math.hypot(c.renderPos.x - L.x, c.renderPos.y - L.y, c.renderPos.z - L.z); s = Math.max(s, L.car === c ? 9 : d < 320 ? att(d) : 0); } for (const v of voices) if (v.car === c) s *= 1.3; score[i] = s; chosen[i] = 0; }
+      const N = Math.min(cars.length, 32); for (let i = 0; i < N; i++) { const c = cars[i]; let s = 0; for (let k = 0; k < n; k++) { const L = views[k], d = Math.hypot(c.renderPos.x - L.x, c.renderPos.y - L.y, c.renderPos.z - L.z); s = Math.max(s, L.car === c ? 9 : d < 320 ? att(d * L.zoom) : 0); } for (const v of voices) if (v.car === c) s *= 1.3; score[i] = s; chosen[i] = 0; }
       for (let k = 0; k < Math.min(voices.length, NV + n); k++) { let b = -1, bs = 0.02; for (let i = 0; i < N; i++) if (!chosen[i] && score[i] > bs) { bs = score[i]; b = i; } if (b < 0) break; chosen[b] = 1; }
       for (const v of voices) if (v.car) { const i = cars.indexOf(v.car); if (i < 0 || !chosen[i]) { v.car = null; v.hold = 0.14; v.level(0, 0, v.pan.pan.value, 3000, 0, now); } }
       // room: how much comes back from walls, pit building and stands
@@ -115,7 +117,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   function hits(v, car, n, now, room) {
     for (let i = 0; i < car.impacts.length; i++) {
       const m = car.impacts[i], id = m.id || 0; if (id <= v.lastHit) continue; v.lastHit = id; if (m.kind === 'floor' || m.kind === 'scrape' || m.strength < 0.05 || now - hitAt < 0.045) continue; hitAt = now;
-      let g = 0, pan = 0; for (let k = 0; k < n; k++) { const L = views[k], dx = m.x - L.x, dz = m.z - L.z, d = Math.max(1, Math.hypot(dx, dz)), a = att(d); if (a > g) { g = a; pan = (dx * L.rx + dz * L.rz) / d * smoothstep(1, 8, d) * 0.8; } }
+      let g = 0, pan = 0; for (let k = 0; k < n; k++) { const L = views[k], dx = m.x - L.x, dz = m.z - L.z, d = Math.max(1, Math.hypot(dx, dz)), a = att(d * L.zoom); if (a > g) { g = a; pan = (dx * L.rx + dz * L.rz) / d * smoothstep(1, 8, d) * 0.8; } }
       const s = m.strength, b = G.hits[s < 0.14 ? 0 : s < 0.4 ? 1 + ((id | 0) % 2) : s < 0.75 ? 3 : 4]; shot(b, G.effects, g * (0.3 + 1.0 * Math.min(1, s)), 0.88 + Math.random() * 0.26, pan, room * 2, 2500 + 12000 * g);
     }
   }

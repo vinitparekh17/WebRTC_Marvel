@@ -9,11 +9,12 @@ export function createPuffs(ctx, shared, capacity) {
   const data = new Float32Array(capacity * TEX * 4), tex = new THREE.DataTexture(data, PER_ROW * TEX, capacity / PER_ROW, THREE.RGBAFormat, THREE.FloatType); tex.needsUpdate = true;
   const atlas = bakeSmokeAtlas(ctx.renderer, ctx.quality.textures >= 2048 ? 1024 : ctx.quality.textures >= 1024 ? 768 : 512);
   const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const cars = Array.from({ length: 24 }, () => new THREE.Vector4(0, 0, 0, 1)); // x, z, forward x, forward z of every car
   const order = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1); order.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('aId', order); geo.instanceCount = 0;
   const mat = fxMaterial(shared, {
-    uniforms: { uData: { value: tex }, uA: { value: atlas.textures[0] }, uB: { value: atlas.textures[1] } },
+    uniforms: { uCar: { value: cars }, uData: { value: tex }, uA: { value: atlas.textures[0] }, uB: { value: atlas.textures[1] } },
     vertexShader: VERT_PARS + GLSL_COMMON + /* glsl */`
-uniform highp sampler2D uData; attribute float aId;
+uniform highp sampler2D uData; uniform vec4 uCar[24]; attribute float aId;
 varying vec4 vUvAge, vCol; varying vec3 vL, vUpL; varying vec4 vSoft; varying vec2 vPhase;
 void main(){
   int id = int(aId + .5); ivec2 b = ivec2((id % ${PER_ROW}) * ${TEX}, id / ${PER_ROW});
@@ -33,7 +34,15 @@ void main(){
   vL = vec3(dot(uSunDir, rx), dot(uSunDir, ry), dot(uSunDir, toCam)); vUpL = vec3(rx.y, ry.y, toCam.y);
   float cosT = dot(-toCam, uSunDir); vPhase = vec2(pow(max(cosT, 0.), 6.), max(-cosT, 0.));
   vUvAge = vec4(position.xy, floor(h.z * 15.99), u);
-  float near = smoothstep(.5 + size * .35, 1.6 + size * 1.1, dist);
+  float near = smoothstep(.8 + size * .5, 3.4 + size * 1.3, dist);
+  // Tyre smoke knows its own car (a5.w): none inside the bodywork, and little between a following camera and the rear tyres, so the car stays readable.
+  int ci = int(a5.w + .5) - 1;
+  if (ci >= 0) {
+    vec4 C = uCar[ci]; vec2 rel = p.xz - C.xy, k = cameraPosition.xz - C.xy, left = vec2(C.w, -C.z); float along = dot(rel, C.zw), lat = abs(dot(rel, left)), kd = length(k);
+    near *= 1. - .9 * smoothstep(-2.7, -2.1, along) * smoothstep(2.9, 2.3, along) * smoothstep(1.15 + size * .5, .8 + size * .3, lat);
+    float chase = smoothstep(.55, .9, -dot(k, C.zw) / max(kd, .01)) * smoothstep(24., 11., kd);
+    near *= 1. - chase * smoothstep(-.6, -2., along) * mix(.5, .93, smoothstep(2.2 + size, .9 + size * .8, lat));
+  }
   vCol = vec4(a3.rgb, a3.a * near * smoothstep(0., .06, u) * pow(1. - u, 1.35));
   vSoft = vec4(wp.y - g.x - dot(g.yz, wp.xz - p.xz), .1 + size * .4, a5.z, seed);
   vec3 transformed = wp; vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition;
@@ -70,11 +79,11 @@ void main(){
   const mesh = finishMesh(new THREE.Mesh(geo, mat), ctx.scene, 20, 'puffs');
   let head = 0, dirty = false, dead = 0; const key = new Uint16Array(capacity), ids = new Uint16Array(capacity), bucket = new Uint32Array(BUCKETS + 1), prev = shared.u;
   return {
-    mesh, capacity,
-    emit(t, px, py, pz, vx, vy, vz, life, s0, s1, drag, buoy, r, g, b, a, gy, gx, gz, seed, turb, wind, hard) {
+    mesh, capacity, cars,
+    emit(t, px, py, pz, vx, vy, vz, life, s0, s1, drag, buoy, r, g, b, a, gy, gx, gz, seed, turb, wind, hard, car = 0) {
       const o = head * TEX * 4; head = (head + 1) % capacity; dirty = true; if (t + life > dead) dead = t + life;
       data[o] = px; data[o + 1] = py; data[o + 2] = pz; data[o + 3] = t; data[o + 4] = vx; data[o + 5] = vy; data[o + 6] = vz; data[o + 7] = life; data[o + 8] = s0; data[o + 9] = s1; data[o + 10] = drag; data[o + 11] = buoy;
-      data[o + 12] = r; data[o + 13] = g; data[o + 14] = b; data[o + 15] = a; data[o + 16] = gy; data[o + 17] = gx; data[o + 18] = gz; data[o + 19] = seed; data[o + 20] = turb; data[o + 21] = wind; data[o + 22] = hard; data[o + 23] = 0;
+      data[o + 12] = r; data[o + 13] = g; data[o + 14] = b; data[o + 15] = a; data[o + 16] = gy; data[o + 17] = gx; data[o + 18] = gz; data[o + 19] = seed; data[o + 20] = turb; data[o + 21] = wind; data[o + 22] = hard; data[o + 23] = car;
     },
     update(t) { if (dirty) { tex.needsUpdate = true; dirty = false; } mesh.visible = dead > t; },
     /** Back-to-front bucket sort for the camera about to render. */

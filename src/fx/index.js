@@ -20,7 +20,7 @@ export function createFx(ctx) {
   let T = 0, confettiUntil = -1, confettiAcc = 0, celebrated = false, confettiS = 4;
 
   // Per-car memory, flat arrays: previous wheel positions, emission accumulators, impact cursor.
-  const prev = new Float64Array(MAX_CARS * 12), acc = new Float32Array(MAX_CARS * 24), mem = Array.from({ length: MAX_CARS }, () => ({ car: null, seen: new Set(), throttle: 0, gear: 0, pop: 0, popAt: -9, nextPop: 0, lift: 0, popK: 0, vx: 0, vy: 0, vz: 0, spark: 0, live: false }));
+  const prev = new Float64Array(MAX_CARS * 12), acc = new Float32Array(MAX_CARS * 24), mem = Array.from({ length: MAX_CARS }, () => ({ car: null, seen: new Set(), throttle: 0, gear: 0, pop: 0, popAt: -9, nextPop: 0, lift: 0, popK: 0, vx: 0, vy: 0, vz: 0, spark: 0, start: 0.5, live: false }));
   const g = { y: 0, x: 0, z: 0 }, W = { x: 0, y: 0, z: 0 };
   const ground = (x, z, hint) => { const e = 0.6; g.y = track.groundHeight(x, z, hint); g.x = (track.groundHeight(x + e, z, hint) - g.y) / e; g.z = (track.groundHeight(x, z + e, hint) - g.y) / e; return g; };
   const toWorld = (car, x, y, z) => { const q = car.renderQuat, tx = 2 * (q.y * z - q.z * y), ty = 2 * (q.z * x - q.x * z), tz = 2 * (q.x * y - q.y * x); W.x = car.renderPos.x + x + q.w * tx + q.y * tz - q.z * ty; W.y = car.renderPos.y + y + q.w * ty + q.z * tx - q.x * tz; W.z = car.renderPos.z + z + q.w * tz + q.x * ty - q.y * tx; return W; };
@@ -39,9 +39,10 @@ export function createFx(ctx) {
   };
 
   /** Dense tyre smoke from a sliding contact patch. I = 0..1 intensity. */
-  function smoke(x, y, z, vx, vy, vz, I, hint) {
-    ground(x, z, hint); const l = 1.5 + 1.5 * R() + I * 0.7, s = 0.84 + 0.1 * R(), b = 0.26 + 0.18 * R();
-    puffs.emit(T, x + rs() * 0.12, y + 0.12, z + rs() * 0.12, vx + rs() * 1.1, vy + 0.35 + R() * 0.7, vz + rs() * 1.1, l, b, (1.5 + 1.7 * R()) * (0.4 + 0.8 * I), 2.4, 0.3 + 0.35 * R(), s * 0.97, s * 0.99, s * 1.03, (0.13 + 0.22 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3)), g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12);
+  function smoke(x, y, z, vx, vy, vz, I, hint, ci, thin) {
+    ground(x, z, hint); const s = 0.68 + 0.12 * R(), b = 0.2 + 0.14 * R(), l = thin ? 0.6 + 0.8 * R() : 0.8 + 0.9 * R() + I * 0.4, big = thin ? 0.7 + 0.8 * R() : (1.2 + 1.5 * R()) * (0.4 + 0.75 * I);
+    const a = thin ? (0.12 + 0.16 * R()) * (0.3 + 0.7 * thin) : (0.13 + 0.2 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
+    puffs.emit(T, x + rs() * 0.1, y + 0.1, z + rs() * 0.1, vx + rs() * 0.9, vy + 0.25 + R() * 0.5, vz + rs() * 0.9, l, b, big, 2.4, thin ? 0.08 : 0.25 + 0.3 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12, ci + 1);
   }
   /** Airborne dust: warm, denser, hugs the ground. */
   function dust(x, y, z, vx, vy, vz, k, r, gg, b, hint) {
@@ -72,14 +73,14 @@ export function createFx(ctx) {
       const wh = car.wheels[w], b = base + w * 3, ax = ci * 24 + w * 4; toWorld(car, wh.x, 0.02, wh.z); const x0 = prev[b], y0 = prev[b + 1], z0 = prev[b + 2], x1 = W.x, y1 = W.y, z1 = W.z; prev[b] = x1; prev[b + 1] = y1; prev[b + 2] = z1;
       const side = wh.x > 0 ? 1 : -1, surf = wh.surface, hard = surf === 'asphalt' || surf === 'kerb' || surf === 'runoff', spinning = Math.max(0, wh.slipRatio || 0), roll = clamp(speed / 14 + spinning * 1.5, 0, 1);
       // Race traces: ordinary cornering peaks at slip 0.1 to 0.3 (a faint wisp at most); lock-ups, spins and launches are what make clouds.
-      const slip = wh.contact === false ? 0 : wh.slip || 0, launch = w > 1 && hard && car.throttle > 0.6 && !car.hold ? smoothstep(0.4, 2, speed) * smoothstep(19, 7, speed) : 0, stuck = wh.locked || wh.slipRatio < -0.5 || spinning > 0.5;
-      const I = Math.max(0.1 * smoothstep(0.14, 0.34, slip), stuck ? smoothstep(0.12, 0.6, slip) : smoothstep(0.34, 0.85, slip), 0.42 * launch) * Math.max(roll, launch), wide = w < 2 ? 0.15 : 0.19, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
+      const slip = wh.contact === false ? 0 : wh.slip || 0, launch = w > 1 && hard && car.throttle > 0.6 && !car.hold ? smoothstep(0.4, 2, speed) * smoothstep(19, 7, speed) : 0, stuck = wh.locked || wh.slipRatio < -0.5 || spinning > 0.5, off = launch > 0 && Math.abs(wh.slipAngle || 0) < 0.15;
+      const thin = off ? launch * m.start : 0, I = off ? 0.5 * thin : Math.max(0.1 * smoothstep(0.14, 0.34, slip), stuck ? smoothstep(0.12, 0.6, slip) : smoothstep(0.34, 0.85, slip)) * roll, wide = w < 2 ? 0.15 : 0.19, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
       if (wh.contact === false) skids.lift(ci * 4 + w);
       else if (hard) skids.mark(ci * 4 + w, x1, z1, wide + 0.1 * sa, Math.max(smoothstep(0.08, 0.6, slip) * roll, 0.5 * launch) * clamp(0.36 + 0.3 * (wh.load ?? 1), 0.3, 0.74), 0, hint);
       else skids.mark(ci * 4 + w, x1, z1, wide + 0.04, speed > 0.5 ? 0.85 : 0, surf === 'gravel' ? 2 : 1, hint);
       if (lod <= 0) continue;
       if (hard) {
-        if (I > 0.008) for (let i = 0, n = take(ax, (7 + 50 * I) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = spinning * 5; smoke(x0 + (x1 - x0) * f - fx * 0.18, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18, vx * k - fx * th, 0, vz * k - fz * th, I, hint); }
+        if (I > 0.008) for (let i = 0, n = take(ax, (thin ? 10 + 30 * thin : (6 + 40 * I) * (0.7 + speed / 45)) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = Math.min(spinning, 1) * 4, o = side * (w < 2 ? 0.16 : 0.05), ov = side * (w < 2 ? 1.2 + 2 * R() : 0.6 * R()); smoke(x0 + (x1 - x0) * f - fx * 0.18 + fz * o, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18 - fx * o, vx * k - fx * th + fz * ov, 0, vz * k - fz * th - fx * ov, I, hint, ci, thin); }
         if (surf === 'runoff' && speed > 12) for (let i = 0, n = take(ax + 1, speed * 0.16 * lod * Q, dt); i < n; i++) { const f = R(); dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * 0.3, 0, vz * 0.3, 0.32, 0.3, 0.27, 0.22, hint); }
         continue;
       }
@@ -134,9 +135,10 @@ export function createFx(ctx) {
     update(dt, game) {
       if (!(dt > 0)) return; dt = Math.min(dt, 0.1); T += dt; shared.u.uTime.value = T; shared.sampleLights(); exhaust.begin();
       const w = shared.u.uWind.value; w.x = 1.1 + 0.6 * Math.sin(T * 0.21); w.z = -0.7 + 0.5 * Math.sin(T * 0.17 + 1);
-      const cars = game.cars, views = game.views, n = Math.min(cars.length, MAX_CARS);
+      const cars = game.cars, views = game.allViews || game.views, n = Math.min(cars.length, MAX_CARS);
       for (let i = 0; i < n; i++) {
-        const c = cars[i], m = mem[i]; if (m.car !== c) { m.car = c; m.live = false; m.seen.clear(); m.pop = 0; m.throttle = 0; m.gear = c.gear; m.spark = 0; }
+        const c = cars[i], m = mem[i]; if (m.car !== c) { m.car = c; m.live = false; m.seen.clear(); m.pop = 0; m.throttle = 0; m.gear = c.gear; m.spark = 0; m.start = 0.15 + 0.85 * R() * R(); } // some drivers get off the line cleanly
+        { const q = c.renderQuat; puffs.cars[i].set(c.renderPos.x, c.renderPos.z, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)); }
         let d = 1e9; for (let v = 0; v < views.length; v++) { const p = views[v].camera.position; d = Math.min(d, Math.hypot(p.x - c.renderPos.x, p.y - c.renderPos.y, p.z - c.renderPos.z)); }
         stepCar(c, i, dt, smoothstep(330, 45, d));
       }
