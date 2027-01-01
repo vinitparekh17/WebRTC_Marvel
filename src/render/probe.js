@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { PROBE_LAYER } from './casters.js';
 export function createReflectionProbes({ renderer, scene, sky, size, manual }) {
   const pmrem = new THREE.PMREMGenerator(renderer), slots = []; let frame = 0, turn = 0;
-  const make = () => { const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter }), cam = new THREE.CubeCamera(0.4, 300, rt); for (const c of cam.children) c.layers.set(PROBE_LAYER); cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); return { rt, cam, face: 0, out: null, car: null, wired: -1e9 }; };
+  const make = () => { const rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter }), cam = new THREE.CubeCamera(0.4, 200, rt); for (const c of cam.children) c.layers.set(PROBE_LAYER); cam.coordinateSystem = renderer.coordinateSystem; cam.updateCoordinateSystem(); return { rt, cam, face: 0, out: null, car: null, wired: -1e9 }; };
   const faces = (slot, n) => {
     const { cam, rt, car } = slot, sm = renderer.shadowMap.autoUpdate, tgt = renderer.getRenderTarget(), env = sky.dome.material.uniforms.isEnv, vis = car.visual.group.visible;
     if (slot.face === 0) { cam.position.copy(car.renderPos); cam.position.y += 0.85; } // all six faces share one viewpoint, so there are no seams

@@ -5,7 +5,7 @@ const cache = new WeakMap();
 export function getTvStations(track) {
   if (cache.has(track)) return cache.get(track);
   const list = [], L = track.length, n = Math.max(8, Math.round(L / 125)), p = {}, q = {};
-  const clear = (x, y, z, s) => { let score = 0; for (let d = -150; d <= 30; d += 12) { track.point(s + d, 0, q); let ok = true; for (let k = 1; k < 8 && ok; k++) { const u = k / 8; if (track.groundHeight(x + (q.x - x) * u, z + (q.z - z) * u) > y + (q.y + 0.6 - y) * u) ok = false; } if (ok) score += 1; } return score; };
+  const clear = (x, y, z, s) => { let score = 0; for (let d = -150; d <= 30; d += 12) { track.point(s + d, 0, q); let ok = true; for (let k = 1; k < 18 && ok; k++) { const u = k / 18; if (track.groundHeight(x + (q.x - x) * u, z + (q.z - z) * u) > y - 0.05 + (q.y + 0.12 - y) * u) ok = false; } if (ok) score += 1; } return score; };
   for (let i = 0; i < n; i++) {
     const s = (i / n) * L + 30; let best = null;
     for (const ds of [-20, 0, 20]) for (const side of [-1, 1]) for (const h of [1.5, 3.4, 8]) {

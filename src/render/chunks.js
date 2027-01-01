@@ -5,22 +5,24 @@ import { SUN_DIR } from './atmosphere.js';
 export const CASCADES = 3;
 const f = (x) => { const s = x.toPrecision(6); return /[.e]/.test(s) ? s : s + '.0'; }, v3 = (a) => `vec3(${a.map(f).join(',')})`;
 
-/** Scene-linear -> display-linear. AgX-style log sigmoid with a warm, slightly contrasty look. Shared by the direct path and the post chain. */
+/** Scene-linear -> display-linear. Filmic curve (toe, straight mid section, very long shoulder) applied half per channel and half to the peak
+ *  channel only, which is what keeps saturated paint on its own hue in full sun instead of drifting to salmon. Shared by the direct path and the post chain. */
 export const TONEMAP = /* glsl */`
-vec3 hgpTonemap(vec3 c){
-  const mat3 I=mat3(0.856627153315983,0.137318972929847,0.11189821299995,0.0951212405381588,0.761241990602591,0.0767994186031903,0.0482516061458583,0.101439036467562,0.811302368396859);
-  const mat3 O=mat3(1.1271005818144368,-0.1413297634984383,-0.14132976349843826,-0.11060664309660323,1.157823702216272,-0.11060664309660294,-0.016493938717834573,-0.016493938717834257,1.2519364065950405);
-  const mat3 toR=mat3(0.6274,0.0691,0.0164,0.3293,0.9195,0.0880,0.0433,0.0113,0.8956),fromR=mat3(1.6605,-0.1246,-0.0182,-0.5876,1.1329,-0.1006,-0.0728,-0.0083,1.1187);
-  c=I*(toR*max(c,vec3(0.)));
-  c=clamp((log2(max(c,1e-10))+12.47393)/16.5,0.,1.);
-  vec3 a=c*c,b=a*a; c=15.5*b*a-40.14*b*c+31.96*b-6.868*a*c+0.4298*a+0.1191*c-0.00232;
-  float l=dot(c,vec3(0.2126,0.7152,0.0722)); // look: a touch of contrast and saturation, warm highlights over neutral-cool shadows
-  c=pow(max(c,0.),vec3(HGP_POWER)); l=pow(max(l,0.),HGP_POWER); c=l+(c-l)*HGP_SAT;
-  c*=mix(vec3(0.985,0.998,1.03),vec3(1.025,1.0,0.965),smoothstep(0.1,0.75,l));
-  c=pow(max(O*c,0.),vec3(2.2));
-  return clamp(fromR*c,0.,1.);
+vec3 hgpCurve(vec3 x){ // Uchimura-style with a rational shoulder: 1.0 -> ~0.76, 4 -> ~0.95, 16 -> ~0.995
+  const float m=.20,l0=.26,S0=.46,S1=.46,C2=1.852;
+  vec3 w0=1.-smoothstep(0.,m,x),w2=step(m+l0,x),w1=1.-w0-w2,t=max(x-S0,0.)*C2/1.9; // toe exponent > 1 sets the blacks
+  return m*pow(x/m,vec3(1.28))*w0+x*w1+(1.-(1.-S1)*pow(1.+t,vec3(-1.9)))*w2;
 }
-`.replaceAll('HGP_POWER', '1.18').replaceAll('HGP_SAT', '1.32');
+vec3 hgpTonemap(vec3 c){
+  c=max(c,vec3(0.)); float pk=max(c.r,max(c.g,c.b))+1e-6,l=dot(c,vec3(.2126,.7152,.0722));
+  c=max(l+(c-l)*1.06,vec3(0.));
+  vec3 a=hgpCurve(c),h=c*(hgpCurve(vec3(pk)).x/pk); // a: film-like crosstalk, h: hue locked
+  vec3 o=mix(a,h,.62*(1.-smoothstep(3.,16.,pk)));
+  float d=o.b-o.g; if(d>0.&&o.r>o.b) o.b=o.g+d*mix(.3,1.,smoothstep(.18,.6,d/(o.r-o.g+1e-4))); // print-film red: a little sky in red paint reads as red, true magenta is left alone
+  float g=dot(o,vec3(.2126,.7152,.0722)); o*=mix(vec3(.965,.995,1.05),vec3(1.02,1.,.965),smoothstep(.02,.55,g)); // cool shadows, warm lights
+  return clamp(o,0.,1.);
+}
+`;
 
 const SHADOW = /* glsl */`
 #if NUM_DIR_LIGHT_SHADOWS >= ${CASCADES}

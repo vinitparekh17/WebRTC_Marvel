@@ -15,7 +15,7 @@ export function createCameraRig({ view, track, cars }) {
   let mode = 'chase', t = 0, cut = true, lastKey = '', yaw = null, climb = 0, dist = 6, side = 0, speed = 0, accel = 0, fov = 56, shake = 0, turn = 0, y = null, sweep = 0, sweepOn = true, finishT = 0;
   const tv = { idx: -1, kind: '', count: 0, since: 0, aim: new THREE.Vector3(), fov: 20, ang: 0 };
   const wob = (f, p) => Math.sin(t * f + p) * 0.6 + Math.sin(t * f * 2.17 + p * 3.1) * 0.3 + Math.sin(t * f * 4.3 + p * 1.7) * 0.1;
-  const setFov = (f, near) => { const a = cam.aspect || 1.78; f = clamp(a > 2 ? f * lerp(1, 0.78, clamp((a - 2) / 1.6, 0, 1)) : a < 1.2 ? f * 1.15 : f, 4, 90); if (Math.abs(f - cam.fov) > 1e-3 || near !== cam.near) { cam.fov = f; cam.near = near; cam.updateProjectionMatrix(); } };
+  const setFov = (f, near) => { const a = cam.aspect || 1.78; f = clamp(a > 2 ? f * lerp(1, 0.78, clamp((a - 2) / 1.6, 0, 1)) : a < 1.2 ? f * 1.15 : f, 2, 90); if (Math.abs(f - cam.fov) > 1e-3 || near !== cam.near) { cam.fov = f; cam.near = near; cam.updateProjectionMatrix(); } };
   const curvAhead = (s, sp) => (track.at(track.curv, s + 10 + sp * 0.35) + track.at(track.curv, s + 18 + sp * 0.7)) * 0.5;
   const keepOut = (p, clearance) => { // inside the walls and above whatever ground is below the lens
     const pr = track.project(p.x, p.z, view.car.trackIndex ?? -1), wall = track.at(pr.lateral > 0 ? track.wallR : track.wallL, pr.s) - 0.5; if (Math.abs(pr.lateral) > wall && pr.dist < 60) { const k = wall * Math.sign(pr.lateral) - pr.lateral; p.x += track.at(track.rx, pr.s) * k; p.z += track.at(track.rz, pr.s) * k; }
@@ -28,14 +28,15 @@ export function createCameraRig({ view, track, cars }) {
     yaw += wrap(h - yaw) * damp(lerp(5.5, 9, k), dt); const lagMax = 0.2; yaw = h - clamp(wrap(h - yaw), -lagMax, lagMax); climb += (v.y - climb) * damp(5, dt); y += (car.renderPos.y - y) * damp(16, dt);
     dist += (lerp(5.35, 6.35, k * k) + clamp(accel * 0.018, -0.35, 0.3) - dist) * damp(4, dt);
     side += (clamp(curvAhead(car.s ?? 0, speed) * 26 * k, -0.55, 0.55) - side) * damp(2.2, dt); // aim drifts towards the apex; + = left
-    const sx = Math.sin(yaw), sz = Math.cos(yaw), dir = back ? -1 : 1, ht = lerp(1.62, 1.42, k), s = shake;
-    pos.set(car.renderPos.x - sx * dist * dir, y + ht - climb * dist * dir * 0.85, car.renderPos.z - sz * dist * dir); keepOut(pos, 0.55);
+    const sx = Math.sin(yaw), sz = Math.cos(yaw), dir = back ? -1 : 1, dist0 = dist, ht = lerp(1.62, 1.42, k), s = shake;
+    if (back) dist += 1.5;
+    pos.set(car.renderPos.x - sx * dist * dir, y + ht - climb * dist * dir * 0.85, car.renderPos.z - sz * dist * dir); keepOut(pos, 0.55); dist = dist0;
     look.set(car.renderPos.x + sx * 7 * dir + sz * side * 2.2, y + 0.82 + climb * 7 * dir, car.renderPos.z + sz * 7 * dir - sx * side * 2.2);
     pos.x += wob(23, 1) * s * 0.012; pos.y += wob(29, 2) * s * 0.012; look.y += wob(31, 4) * s * 0.03; look.x += wob(19, 5) * s * 0.02;
     cam.up.set(0, 1, 0); cam.position.copy(pos); cam.lookAt(look); cam.rotateZ(clamp(-side, -1, 1) * -0.018 * k);
     fov += (lerp(47, 60, k * k * (3 - 2 * Math.min(1, k))) - fov) * damp(3.5, dt); setFov(fov, 0.18); view.focus = null;
     // grid sweep: starts low at the front corner of the car and settles into the driving view
-    const race = game?.race; if (sweepOn && race) { if (race.phase !== 'grid') sweep += dt * 3.2; else sweep += dt / (race.lights >= 3 ? 1.2 : 5); if (sweep >= 1 || speed > 8) sweepOn = false; else { const u = ease(sweep), a = heading + lerp(2.45, Math.PI * 0 + 0, u) + 0, r = lerp(4.7, dist, u) + Math.sin(u * Math.PI) * 1.4; w.set(car.renderPos.x - Math.sin(a) * r, car.renderPos.y + lerp(0.7, pos.y - car.renderPos.y, u) + Math.sin(u * Math.PI) * 0.9, car.renderPos.z - Math.cos(a) * r); keepOut(w, 0.35); cam.position.copy(w); v.set(car.renderPos.x, car.renderPos.y + 0.45, car.renderPos.z).lerp(look, ease((u - 0.35) / 0.65)); cam.lookAt(v); setFov(lerp(34, fov, u), 0.12); view.focus = { distance: r, aperture: 0.006 * (1 - u) }; } }
+    const race = game?.race; if (sweepOn && race) { if (race.phase !== 'grid') sweep += dt * 3.2; else sweep += dt / (race.lights >= 3 ? 1.2 : 5); if (sweep >= 1 || speed > 8) sweepOn = false; else { const u = ease(sweep), a = heading + lerp(2.45, 0, u), r = lerp(4.7, dist, u) + Math.sin(u * Math.PI) * 1.4; w.set(car.renderPos.x - Math.sin(a) * r, car.renderPos.y + lerp(0.7, pos.y - car.renderPos.y, u) + Math.sin(u * Math.PI) * 0.9, car.renderPos.z - Math.cos(a) * r); keepOut(w, 0.35); cam.position.copy(w); v.set(car.renderPos.x, car.renderPos.y + 0.45, car.renderPos.z).lerp(look, ease((u - 0.6) / 0.4)); cam.lookAt(v); setFov(lerp(34, fov, u), 0.12); view.focus = { distance: r, aperture: 0.006 * (1 - u) }; } }
   }
   function onboard(car, dt, kind) {
     const o = ONBOARD[kind], back = view.lookBack, p = back ? o.back : o.eye, k = clamp(speed / 92, 0, 1.1), s = shake;
@@ -52,11 +53,14 @@ export function createCameraRig({ view, track, cars }) {
       tv.count++; const c = (tv.count + view.index * 3) % 9; kind = c === 4 ? 'heli' : c === 7 ? 'board' : 'side'; tv.kind = kind; tv.idx = i; tv.since = 0; tv.s0 = s; tv.fresh = true; cut = true; tv.ang = Math.random() * 6.28;
     }
     if (kind === 'board') { onboard(car, dt, (tv.count & 1) ? 'tcam' : 'nose'); tv.fresh = false; return; }
-    v.set(0, 0, 1).applyQuaternion(car.renderQuat); const lead = clamp(speed * 0.02, 0, 1.6); look.set(car.renderPos.x + v.x * lead, car.renderPos.y + 0.5, car.renderPos.z + v.z * lead);
-    if (kind === 'heli') { const a = Math.atan2(v.x, v.z), tx = tv.fresh ? 1 : damp(0.7, dt), g = Math.sin(tv.since * 0.22 + tv.ang) * 0.5; w.set(car.renderPos.x - Math.sin(a + g) * 46, 0, car.renderPos.z - Math.cos(a + g) * 46); pos.x = lerp(pos.x, w.x, tx); pos.z = lerp(pos.z, w.z, tx); if (!tv.fresh) { pos.x += v.x * speed * dt * (1 - tx); pos.z += v.z * speed * dt * (1 - tx); } pos.y = lerp(pos.y, Math.max(car.renderPos.y, track.groundHeight(pos.x, pos.z)) + 30, tv.fresh ? 1 : damp(1.2, dt)); }
+    v.set(0, 0, 1).applyQuaternion(car.renderQuat); look.set(car.renderPos.x, car.renderPos.y + 0.45, car.renderPos.z);
+    if (kind === 'heli') { const a = Math.atan2(v.x, v.z), tx = tv.fresh ? 1 : damp(0.7, dt), g = Math.sin(tv.since * 0.22 + tv.ang) * 0.5; w.set(car.renderPos.x - Math.sin(a + g) * 60, 0, car.renderPos.z - Math.cos(a + g) * 60); pos.x = lerp(pos.x, w.x, tx); pos.z = lerp(pos.z, w.z, tx); if (!tv.fresh) { pos.x += v.x * speed * dt * (1 - tx); pos.z += v.z * speed * dt * (1 - tx); } pos.y = lerp(pos.y, Math.max(car.renderPos.y, track.groundHeight(pos.x, pos.z)) + 19, tv.fresh ? 1 : damp(1.2, dt)); }
     else pos.copy(stations[tv.idx].pos);
-    const d = Math.max(2, pos.distanceTo(look)), want = clamp(radToDeg(2 * Math.atan((kind === 'heli' ? 7.5 : lerp(2.9, 4.2, clamp(d / 120, 0, 1))) / d)), 5.5, kind === 'heli' ? 26 : 46); // operator zooms to hold the car's size, a little late
-    if (tv.fresh) { tv.aim.copy(look); tv.fov = want * (kind === 'side' ? 1.12 : 1); } else { tv.aim.add(moved); tv.aim.lerp(look, damp(6.5, dt)); tv.fov += (want - tv.fov) * damp(2.6, dt); }
+    const d = Math.max(2, pos.distanceTo(look)), dx = (look.x - pos.x) / d, dz = (look.z - pos.z) / d, across = Math.abs(v.x * dz - v.z * dx), wide = 5.5 * across + 2.1 * Math.sqrt(Math.max(0, 1 - across * across)); // apparent width of the car from here
+    // each station is its own "operator": tight long lens, medium, or wide with the scenery. All open wider and push in as the car arrives.
+    const fill = (kind === 'heli' ? 0.27 : [0.6, 0.42, 0.52, 0.34][(tv.idx * 7 + tv.count) % 4]) * lerp(0.62, 1, ease(tv.since / 2.6)), hh = Math.max(kind === 'heli' ? 3.5 : 1.15, wide / fill / 2 / Math.max(1.2, cam.aspect || 1.78)), want = clamp(radToDeg(2 * Math.atan(hh / d)), 2.4, kind === 'heli' ? 26 : 52);
+    look.addScaledVector(v, hh * 0.5 * clamp(speed / 40, 0, 1)); // looking room ahead of the nose
+    if (tv.fresh) { tv.aim.copy(look); tv.fov = want; } else { tv.aim.add(moved); tv.aim.lerp(look, damp(6.5, dt)); tv.fov += (want - tv.fov) * damp(3.4, dt); }
     const j = degToRad(tv.fov) * d * 0.006; w.copy(tv.aim); w.x += wob(1.3, 1) * j; w.y += wob(1.7, 2) * j; w.z += wob(1.1, 3) * j; cam.up.copy(UP); cam.position.copy(pos); cam.lookAt(w); setFov(tv.fov, clamp(d * 0.03, 0.15, 1.5));
     view.focus = { distance: d, aperture: kind === 'heli' ? 0.006 : 0.026 }; tv.fresh = false; yaw = null;
   }

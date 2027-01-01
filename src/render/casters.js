@@ -9,6 +9,7 @@ export function createCasterSorter(scene) {
   return function sort(cars) {
     if (++age < 150 && sig === scene.children.length + cars.length * 1000) return; age = 0; sig = scene.children.length + cars.length * 1000;
     const carRoots = new Set(cars.map((c) => c.visual?.group));
+    // the probe skips cars, clutter and dense near-LOD instances: at 128 px per face only large shapes read in the paint
     const walk = (o, car) => {
       car ||= carRoots.has(o);
       if (o.isLight || o.name === 'sky') o.layers.enable(PROBE_LAYER);
@@ -17,7 +18,7 @@ export function createCasterSorter(scene) {
         // cars: near + mid only. The far map is cached for many frames, and a stale car shadow is worse than none; the contact-occlusion pass grounds distant cars
         let m = car ? 3 : r > 1.6 ? 7 : r > 0.35 ? 3 : 1; if (o.userData.shadowCascades !== undefined) m = o.userData.shadowCascades;
         for (let i = 0; i < 3; i++) m & (1 << i) ? o.layers.enable(CASCADE_LAYER + i) : o.layers.disable(CASCADE_LAYER + i);
-        !car && r > 2.2 && !o.material?.transparent && !o.userData.noReflect ? o.layers.enable(PROBE_LAYER) : o.layers.disable(PROBE_LAYER);
+        !car && r > 2.2 && !(o.isInstancedMesh && (g.index?.count || 0) > 900) && !o.material?.transparent && !o.userData.noReflect ? o.layers.enable(PROBE_LAYER) : o.layers.disable(PROBE_LAYER);
       }
       for (const c of o.children) walk(c, car);
     };

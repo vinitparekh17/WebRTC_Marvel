@@ -18,6 +18,7 @@ void main(){
     float S=textureLod(clouds,vec2(az,v+2./3.),0.).r,A=textureLod(clouds,vec2(az,v+1./3.),0.).r,T=textureLod(clouds,vec2(az,v),0.).r; S*=S; A*=A;
     vec3 lit=sunE*S*CLOUD_S+skyE*A*.24*vec3(.92,.97,1.1); float haze=1.-exp(-.16/max(d.y,.01)*.35); lit=mix(lit,c,clamp(haze,0.,1.)*vec3(.72,.8,.92)); c=c*T+lit*(1.-T);
   }
+  if(isEnv>.5) c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722)))*vec3(1.02,1.,.96),.38); // lighting copy of the sky is less blue: stands in for the warm bounce of a whole landscape and keeps red paint red
   if(isEnv>.5) c=mix(c,ground,smoothstep(.0,-.12,d.y));
   gl_FragColor=vec4(c,1.);
   #include <tonemapping_fragment>

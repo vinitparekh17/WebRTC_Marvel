@@ -30,11 +30,11 @@ void main(){
   for(int s=0;s<SLICES;s++){
     float a=(float(s)+n1)*3.14159265/float(SLICES); vec2 w=vec2(cos(a),sin(a)); vec3 D=vec3(w,0.),O=D-dot(D,V)*V,X=normalize(cross(D,V)),Np=N-X*dot(N,X); float ln=max(length(Np),1e-4);
     float cn=clamp(dot(Np,V)/ln,-1.,1.),n=sign(dot(O,Np))*acos(cn); float h[2];
-    for(int k=0;k<2;k++){ float sg=k==0?-1.:1.,low=cos(sg*1.5707963+n),c=low; for(int i=0;i<STEPS;i++){ float u=(float(i)+n2)/float(STEPS); u=u*u+.015; vec2 uv=snap(vUv0+sg*w*u*rp*vec2(proj.y/proj.x,1.)); vec3 S=vpos(uv,zAt(uv))-P; float l=length(S); if(l<1e-3) continue; c=max(c,mix(low,dot(S/l,V)-.03,clamp(1.35-l/R,0.,1.))); } h[k]=acos(clamp(c,-1.,1.)); }
+    for(int k=0;k<2;k++){ float sg=k==0?-1.:1.,low=cos(sg*1.5707963+n),c=low; for(int i=0;i<STEPS;i++){ float u=(float(i)+n2)/float(STEPS); u=u*u+.015; vec2 uv=snap(vUv0+sg*w*u*rp*vec2(proj.y/proj.x,1.)); vec3 S=vpos(uv,zAt(uv))-P; float l=length(S); if(l<1e-3) continue; c=max(c,mix(low,dot(S/l,V)-.05,clamp(1.35-l/R,0.,1.))); } h[k]=acos(clamp(c,-1.,1.)); }
     float h0=n+max(-h[0]-n,-1.5707963),h1=n+min(h[1]-n,1.5707963);
     vis+=ln*(cn+2.*h0*sin(n)-cos(2.*h0-n)+cn+2.*h1*sin(n)-cos(2.*h1-n))*.25;
   }
-  vis=vis/float(SLICES); vis=vis>=0.?min(vis,1.):vis<0.?0.:1.; gl_FragColor=vec4(mix(vis,1.,smoothstep(120.,220.,z)));
+  vis=vis/float(SLICES); vis=vis>=0.?min(vis,1.):vis<0.?0.:1.; gl_FragColor=vec4(mix(1.,vis,smoothstep(1.5,6.,rp/t.y)*(1.-smoothstep(90.,200.,z))));
 }`;
 const GBUF = COMMON + /* glsl */`
 uniform sampler2D tAO; uniform vec2 aoTexel; uniform mat4 invView,prevVP,carInv[${MAX_CARS}],carPrev[${MAX_CARS}]; uniform vec3 camPos,camDelta; uniform int cars; uniform float shutter,keepSharp,aoOn;
@@ -49,13 +49,13 @@ void main(){
     vec2 e=max(abs(l.xz-vec2(0.,.05))-vec2(.62,2.1),0.); occ*=1.-.62*exp(-dot(e,e)*3.2)*smoothstep(.16,.02,abs(l.y)); // soft ambient occlusion of the floor on the road
   }
   vec4 c=prevVP*vec4(Q+camDelta,1.); vec2 v=c.w>.05?(vUv-(c.xy/c.w*.5+.5))*shutter*mb:vec2(0.);
-  v.x*=proj.w/proj.z; float L=length(v); v*=min(1.,.045/max(L,1e-5)); v.x*=proj.z/proj.w; // clamp the streak to 4.5% of the height
+  v.x*=proj.w/proj.z; float L=length(v); v*=min(1.,.032/max(L,1e-5)); v.x*=proj.z/proj.w; // clamp the streak to 3.2% of the height
   gl_FragColor=vec4(v,ao*occ,z);
 }`;
 const LENS = COMMON + /* glsl */`
 uniform sampler2D tColor,tG; uniform vec2 gSize; uniform vec3 dof; uniform float aoOn,seed;
 vec3 safe(vec3 c){ return any(isnan(c))||any(isinf(c))?vec3(0.):clamp(c,0.,3000.); } // one bad pixel from any material must not poison the bloom pyramid
-float coc(float z){ return min(dof.y,dof.x*abs(1./dof.z-1./z)*(z>dof.z?1.:.35)); }
+float coc(float z){ return min(dof.y,dof.x*max(0.,abs(1./dof.z-1./z)-5./(dof.z*dof.z))*(z>dof.z?1.:.35)); } // 5 m either side of the subject is fully sharp
 vec3 shade(vec3 c,float ao){ float l=dot(c,vec3(.2126,.7152,.0722)); ao=mix(ao,1.,.4*smoothstep(.15,1.2,l)); vec3 t=clamp(c/(l+.02),0.,2.)*.12; return c*mix(vec3(ao),vec3(1.),t*(1.-ao)); } // sunlit surfaces keep most of their light; tinted bounce in the creases
 void main(){
   vec3 c=safe(textureLod(tColor,vUv,0.).rgb); float z=zAt(vUv);
@@ -92,8 +92,8 @@ ${TONEMAP}
 void main(){
   vec3 c=textureLod(tColor,vUv,0.).rgb,b=textureLod(tBloom,vUv,0.).rgb/BLOOM_NORM; c=mix(c,b,bloom);
   vec2 d=vec2((vUv.x-sun.x)*aspect,vUv.y-sun.y); float r=length(d); // veiling glare: scattering in the lens while the disc is actually visible
-  if(vSun>0.){ float an=atan(d.y,d.x),ray=pow(abs(cos(an*3.+.4)),60.)*.6+pow(abs(cos(an*3.+1.05)),110.)*.35; c+=sunCol*vSun*(.018/(1.+r*r*60.)+.0025/(.02+r*r*60.)+ray*.035*exp(-r*7.)); }
-  c+=sunCol*sun.w*.0011*exp(-r*1.8); // sun just outside the frame still lifts the picture slightly
+  if(vSun>0.){ float an=atan(d.y,d.x),ray=pow(abs(cos(an*3.+.4)),60.)*.6+pow(abs(cos(an*3.+1.05)),110.)*.35; c+=sunCol*vSun*(.026/(1.+r*r*50.)+.010/(.02+r*r*90.)+ray*.06*exp(-r*6.)); }
+  c+=sunCol*sun.w*.0006*exp(-r*2.6); // sun just outside the frame still lifts the picture slightly
   vec2 q=(vUv-.5)*vec2(min(aspect,1.9)/1.78,1.); c*=1.-vignette*smoothstep(.12,.62,dot(q,q)*1.35);
   c=hgpTonemap(c*exposure);
   c=mix(c*12.92,1.055*pow(max(c,1e-6),vec3(1./2.4))-.055,step(.0031308,c));
@@ -121,11 +121,11 @@ export function createPost({ renderer, quality, sunIrradiance }) {
   const shared = { tDepth: { value: null }, proj: { value: new THREE.Vector4() }, nf: { value: new THREE.Vector2() } };
   const mat = (fragmentShader, uniforms, defines = {}, vertexShader = VERT) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, toneMapped: false, fog: false });
   const V = (v) => ({ value: v }), v2 = () => V(new THREE.Vector2()), aoOn = V(Q > 0 ? 1 : 0), seed = V(0), mats4 = () => V(Array.from({ length: MAX_CARS }, () => new THREE.Matrix4()));
-  const ao = mat(AO, { ...shared, radius: V(1.5) }, { SLICES: Q > 1 ? 2 : 1, STEPS: Q > 2 ? 5 : 4 });
-  const gbuf = mat(GBUF, { ...shared, tAO: V(null), aoTexel: v2(), invView: V(new THREE.Matrix4()), prevVP: V(new THREE.Matrix4()), carInv: mats4(), carPrev: mats4(), camPos: V(new THREE.Vector3()), camDelta: V(new THREE.Vector3()), cars: V(0), shutter: V(0), keepSharp: V(0.3), aoOn });
-  const lens = mat(LENS, { ...shared, tColor: V(null), tG: V(null), gSize: v2(), dof: V(new THREE.Vector3(0, 0.008, 10)), aoOn, seed }, { TAPS: Q > 2 ? 14 : Q > 1 ? 8 : 0 });
+  const ao = mat(AO, { ...shared, radius: V(1.5) }, { SLICES: 2, STEPS: Q > 2 ? 5 : Q > 1 ? 4 : 3 });
+  const gbuf = mat(GBUF, { ...shared, tAO: V(null), aoTexel: v2(), invView: V(new THREE.Matrix4()), prevVP: V(new THREE.Matrix4()), carInv: mats4(), carPrev: mats4(), camPos: V(new THREE.Vector3()), camDelta: V(new THREE.Vector3()), cars: V(0), shutter: V(0), keepSharp: V(0), aoOn });
+  const lens = mat(LENS, { ...shared, tColor: V(null), tG: V(null), gSize: v2(), dof: V(new THREE.Vector3(0, 0.008, 10)), aoOn, seed }, { TAPS: Q > 2 ? 18 : Q > 1 ? 12 : 0 });
   const down = mat(DOWN, { t: V(null), px: v2(), first: V(0) }), up = mat(UP, { t: V(null), px: v2(), gain: V(1) }); up.blending = THREE.CustomBlending; up.blendSrc = THREE.OneFactor; up.blendDst = THREE.OneFactor; up.transparent = true;
-  const sun = V(new THREE.Vector4()), aspect = V(1), comp = mat(COMP, { tDepth: shared.tDepth, tColor: V(null), tBloom: V(null), sun, sunCol: V(sunIrradiance), aspect, exposure: V(1.14), bloom: V(0.075), vignette: V(0.3) }, { BLOOM_NORM: (Q > 1 ? 3.4 : 2.9).toFixed(1) }, COMP_V);
+  const sun = V(new THREE.Vector4()), aspect = V(1), comp = mat(COMP, { tDepth: shared.tDepth, tColor: V(null), tBloom: V(null), sun, sunCol: V(sunIrradiance), aspect, exposure: V(1.0), bloom: V(0.05), vignette: V(0.3) }, { BLOOM_NORM: (Q > 1 ? 3.4 : 2.9).toFixed(1) }, COMP_V);
   const final = mat(FINAL, { t: V(null), px: v2(), grain: V(0.012), seed, sharp: V(0.4) });
   const half = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
   const sceneRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: Q > 1 ? 4 : 2, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
