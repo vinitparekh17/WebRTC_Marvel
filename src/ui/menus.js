@@ -3,6 +3,9 @@ import { h, lapTime, visible, onColor } from './dom.js'; import { MARK, WORDMARK
 
 const CIRCUIT = 'Costa Halcyon';
 export const LEVELS = [[0.1, 'Beginner', 'Opponents lap in about 1:35. Slow and patient, for a first race.'], [0.35, 'Casual', 'Laps of about 1:26. They brake early and leave you room.'], [0.6, 'Club', 'Laps of about 1:21. Clean laps are enough to win.'], [0.8, 'Pro', 'Laps of about 1:18. Quick to attack: you need the racing line, boost and DRS.'], [1, 'Elite', 'Laps of about 1:15, near the limit of the car all the way round.']];
+/** Brake help follows the difficulty until the player has switched it: on at Beginner, off above. */
+export const brakeOn = (prefs, p) => prefs.assists[p].brake ?? prefs.level <= LEVELS[0][0];
+const BRAKE_NOTE = 'Slows the car enough for each corner. On at Beginner unless you change it. Braking yourself is quicker. Phones have their own switch.';
 const ASSISTS = [['abs', 'Anti-lock brakes'], ['tc', 'Traction control'], ['steer', 'Steering help'], ['autoGear', 'Automatic gears'], ['lift', 'Ease off for corners'], ['brake', 'Brake help'], ['line', 'Racing line']];
 const MODES = { single: 'Single race', versus: 'Two players', auto: 'Auto drive' };
 const head = (title, sub) => h('header.top', null, h('h1', null, title), sub ? h('p', null, sub) : null);
@@ -51,11 +54,11 @@ export function createMenus(ui) {
   S.setup = () => {
     const mode = prefs.mode, two = mode === 'versus', n = two ? 2 : 1, maxB = DRIVERS.length - n, shape = trackShape(track, 100, 60);
     const o = (k) => [() => prefs[k], (v) => { prefs[k] = v; save(); }], note = h('p.note'), view = viewingPanel(ui, { players: n }), start = btn('Start race', () => ui.launch(), { cls: 'go', id: 'start' });
-    const level = stepper('Difficulty', LEVELS, () => prefs.level, (v) => { prefs.level = v; save(); level._note = LEVELS.find((l) => l[0] === v)[2]; note.textContent = level._note; }, { note: LEVELS.find((l) => l[0] === prefs.level)?.[2] });
+    const assistPaint = [], isOn = (p, k) => (k === 'brake' ? brakeOn(prefs, p) : prefs.assists[p][k]), level = stepper('Difficulty', LEVELS, () => prefs.level, (v) => { prefs.level = v; save(); assistPaint.forEach((f) => f()); level._note = LEVELS.find((l) => l[0] === v)[2]; note.textContent = level._note; }, { note: LEVELS.find((l) => l[0] === prefs.level)?.[2] });
     const race = [stepper('Laps', [1, 2, 3, 5, 8, 12, 20].map((v) => [v, String(v)]), ...o('laps'), { note: `One lap is ${(track.length / 1000).toFixed(2)} km.` }), stepper('Opponents', Array.from({ length: maxB + 1 }, (_, i) => [i, i ? String(i) : 'None']), () => Math.min(prefs.bots, maxB), o('bots')[1], { note: 'Cars driven by the AI.' }), level, stepper('Grid position', [['front', 'Front row'], ['mid', 'Midfield'], ['back', 'Last row']], ...o('grid'), { note: 'Where you start.' })];
     const assistTable = h('div.assists', null, two ? h('div.ahead', null, h('span'), h('b', { style: { color: seat(0) } }, 'P1'), h('b', { style: { color: seat(1) } }, 'P2')) : null, ASSISTS.map(([k, label]) => {
-      if (!two) return toggle(label, () => prefs.assists[0][k], (v) => { prefs.assists[0][k] = v; save(); });
-      return h('div.arow', null, h('span', null, label), [0, 1].map((p) => { const b = btn('', () => { prefs.assists[p][k] = !prefs.assists[p][k]; save(); paint(); }, { cls: 'tg' }), paint = () => { b.textContent = prefs.assists[p][k] ? 'On' : 'Off'; b.classList.toggle('yes', prefs.assists[p][k]); b.setAttribute('aria-label', `${label}, player ${p + 1}`); }; b.style.setProperty('--me', seat(p)); paint(); return b; }));
+      if (!two) { const row = toggle(label, () => isOn(0, k), (v) => { prefs.assists[0][k] = v; save(); }, k === 'brake' ? { note: BRAKE_NOTE } : undefined); if (k === 'brake') assistPaint.push(row._paint); return row; }
+      return h('div.arow', null, h('span', null, label), [0, 1].map((p) => { const b = btn('', () => { prefs.assists[p][k] = !isOn(p, k); save(); paint(); }, { cls: 'tg' }), paint = () => { b.textContent = isOn(p, k) ? 'On' : 'Off'; b.classList.toggle('yes', isOn(p, k)); b.setAttribute('aria-label', `${label}, player ${p + 1}`); }; b.style.setProperty('--me', seat(p)); paint(); if (k === 'brake') { assistPaint.push(paint); b._note = BRAKE_NOTE; } return b; }));
     }));
     return {
       el: h('div.screen.setup.solid', null, head('Race setup', MODES[mode]), h('section.col', null, h('h2', null, 'Race'), race), h('section.col', null, h('h2', null, mode === 'auto' ? 'Assists when you take over' : 'Driving assists'), assistTable), h('section.col.vcol', null, h('h2', null, 'Viewing'), view.el), h('div.circuit', null, h('div', { svg: trackSvg(track, 300, 164) }), h('div', null, h('h2', null, CIRCUIT), h('p', null, `${(track.length / 1000).toFixed(2)} km, ${shape.turns} corners, ${Math.round(shape.climb)} m of climb`))), h('div.foot', null, start, note)),
@@ -93,8 +96,8 @@ export function createMenus(ui) {
   };
 
   S.pause = () => {
-    const c = game.players[0], why = ui.pauseWhy, view = viewingPanel(ui, { players: game.players.length }); const resume = btn('Resume', () => ui.resume(), { cls: 'big', id: 'resume' });
-    return { el: h('div.screen.pause.scrim.dimall', null, h('header.top', null, h('h1', null, 'Paused'), h('p', null, why || `${CIRCUIT}, lap ${Math.max(1, Math.min(game.race?.laps || 1, c?.timing?.lap || 1))} of ${game.race?.laps || 1}`)), h('nav.list', null, resume, btn('Restart race', () => ui.launch(game.session), { cls: 'big' }), btn('Controllers', () => ui.open('controllers'), { cls: 'big' }), btn('Settings', () => ui.open('settings'), { cls: 'big' }), btn('Leave race', () => ui.quit(), { cls: 'big' })), h('section.pview', null, h('h2', null, 'Viewing'), view.el)), focus: resume, tick: view.paint, nav(e) { if (e.action === 'back' || e.action === 'pause') { ui.resume(); return true; } }, hints: ['ok', 'back'] };
+    let line; const c = game.players[0], why = ui.pauseWhy, view = viewingPanel(ui, { players: game.players.length }); const resume = btn('Resume', () => ui.resume(), { cls: 'big', id: 'resume' });
+    return { say(text) { line.textContent = text; }, el: h('div.screen.pause.scrim.dimall', null, h('header.top', null, h('h1', null, 'Paused'), line = h('p', null, why || `${CIRCUIT}, lap ${Math.max(1, Math.min(game.race?.laps || 1, c?.timing?.lap || 1))} of ${game.race?.laps || 1}`)), h('nav.list', null, resume, btn('Restart race', () => ui.launch(game.session), { cls: 'big' }), btn('Controllers', () => ui.open('controllers'), { cls: 'big' }), btn('Settings', () => ui.open('settings'), { cls: 'big' }), btn('Leave race', () => ui.quit(), { cls: 'big' })), h('section.pview', null, h('h2', null, 'Viewing'), view.el)), focus: resume, tick: view.paint, nav(e) { if (e.action === 'back' || e.action === 'pause') { ui.resume(); return true; } }, hints: ['ok', 'back'] };
   };
 
   S.results = () => {

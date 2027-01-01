@@ -1,12 +1,13 @@
 // Halcyon GP interface: loading, menus over the live attract race, race HUD per view, pause and results.
 import './tokens.css'; import './style.css'; import './hud.css';
 import { h, lapTime } from './dom.js'; import { MARK, WORDMARK } from './brand.js'; import { trackSvg } from './trackmap.js'; import { neighbour } from './widgets.js';
-import { createMenus, LEVELS } from './menus.js'; import { createHud } from './hud.js'; import { createBroadcast } from './broadcast.js'; import { createCoach, resetTips } from './coach.js'; import { createShowroom } from './showroom.js'; import { MODES as CAMERAS } from '../render/cameras.js';
+import { createMenus, LEVELS, brakeOn } from './menus.js'; import { createHud } from './hud.js'; import { createBroadcast } from './broadcast.js'; import { createCoach, resetTips } from './coach.js'; import { createShowroom } from './showroom.js'; import { MODES as CAMERAS } from '../render/cameras.js';
 
-const KEY = 'hgp.settings', DEFAULT = { mode: 'single', drivers: [0, 2], laps: 3, bots: 11, level: 0.35, rev: 2, display: 'shared', streaming: [true, true], tips: true, grid: 'mid', units: 'kph', camera: 'chase', rumble: true, assists: [0, 1].map(() => ({ abs: true, tc: true, steer: true, autoGear: true, lift: true, brake: false, line: true })), vol: { master: 0.8, engine: 0.9, effects: 0.9, ambience: 0.7, music: 0.6, ui: 0.6 } };
+const KEY = 'hgp.settings', DEFAULT = { mode: 'single', drivers: [0, 2], laps: 3, bots: 11, level: 0.35, rev: 3, display: 'shared', streaming: [true, true], tips: true, grid: 'mid', units: 'kph', camera: 'chase', rumble: true, assists: [0, 1].map(() => ({ abs: true, tc: true, steer: true, autoGear: true, lift: true, brake: null, line: true })), vol: { master: 0.8, engine: 0.9, effects: 0.9, ambience: 0.7, music: 0.6, ui: 0.6 } };
 function loadPrefs() { // stored data is treated as untrusted too: only known keys of the right type survive
-  const merge = (d, s) => { if (Array.isArray(d)) return d.map((v, i) => merge(v, s?.[i])); if (d && typeof d === 'object') { const o = {}; for (const k in d) o[k] = merge(d[k], s?.[k]); return o; } return typeof s === typeof d && s === s ? s : d; };
-  let p, raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start fresh */ } p = merge(DEFAULT, raw); if (raw?.rev !== 2) { p.level = DEFAULT.level; p.rev = 2; } // the difficulty scale changed
+  const merge = (d, s) => { if (Array.isArray(d)) return d.map((v, i) => merge(v, s?.[i])); if (d && typeof d === 'object') { const o = {}; for (const k in d) o[k] = merge(d[k], s?.[k]); return o; } if (d === null) return typeof s === 'boolean' ? s : null; return typeof s === typeof d && s === s ? s : d; };
+  let p, raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch { /* unreadable: start fresh */ } p = merge(DEFAULT, raw); if (raw && !(raw.rev >= 2)) p.level = DEFAULT.level; // the difficulty scale changed
+  if (raw && !(raw.rev >= 3)) for (const a of p.assists) if (!a.brake) a.brake = null; p.rev = 3; // Brake help now follows the difficulty until the player decides; off used to be the default
   if (!LEVELS.some((l) => l[0] === p.level)) p.level = DEFAULT.level; if (p.display !== 'individual') p.display = 'shared'; p.drivers = p.drivers.map((d, i) => (Number.isInteger(d) && d >= 0 && d < 12 ? d : i * 2)); if (!CAMERAS.includes(p.camera)) p.camera = 'chase'; for (const k in p.vol) p.vol[k] = Math.max(0, Math.min(1, p.vol[k])); return p;
 }
 export function createUI(ctx) {
@@ -50,7 +51,7 @@ export function createUI(ctx) {
   /* ---------- race flow ---------- */
   function session() {
     const two = prefs.mode === 'versus', n = two ? 2 : 1, bots = Math.min(prefs.bots, ctx.DRIVERS.length - n);
-    return { mode: prefs.mode, laps: prefs.laps, bots, display: prefs.display, difficulty: prefs.level, gridSlot: prefs.grid === 'front' ? 0 : prefs.grid === 'back' ? bots : undefined, players: Array.from({ length: n }, (_, i) => ({ driver: prefs.drivers[i], inputId: i, streaming: prefs.streaming[i], assists: { ...prefs.assists[i], autoDrive: prefs.mode === 'auto' } })) };
+    return { mode: prefs.mode, laps: prefs.laps, bots, display: prefs.display, difficulty: prefs.level, gridSlot: prefs.grid === 'front' ? 0 : prefs.grid === 'back' ? bots : undefined, players: Array.from({ length: n }, (_, i) => ({ driver: prefs.drivers[i], inputId: i, streaming: prefs.streaming[i], assists: { ...prefs.assists[i], brake: brakeOn(prefs, i), autoDrive: prefs.mode === 'auto' } })) };
   }
   function pause(why) { ui.pauseWhy = why; game.setPaused(true); }
   /** One HUD per PC pane. Panes come and go while racing, so a HUD stays with its view and keeps its lap memory. */
@@ -83,6 +84,10 @@ export function createUI(ctx) {
     fastestLap: (e, own) => [`Fastest lap ${lapTime(e.lapTime)}${own ? '' : ', ' + e.car.driver.short}`, 'teal', true], penalty: (e) => [`${e.seconds} second penalty: ${String(e.reason).toLowerCase()}`, 'amber'], trackLimits: (e) => [`Lap time deleted, warning ${e.warnings} of ${e.max}`, 'amber'],
     drsEnabled: () => ['DRS enabled', 'teal', true], lastLap: () => ['Last lap', '', true], reset: () => ['Car returned to the track', 'quiet'],
   };
+  /** The driver help noticed the player doing something well. Said a few times per race, so the lesson lands and then stays out of the way. */
+  const PRAISE = { brake: (n) => (n.gain ? `Good braking: ${Math.round(n.gain * (prefs.units === 'mph' ? 2.23694 : 3.6))} ${prefs.units === 'mph' ? 'mph' : 'km/h'} faster through the corner` : 'Good braking: faster corners'), boost: () => 'Good boost: more power on the straights', lane: () => 'Clean move: more speed' };
+  let praised = [];
+  function praise() { game.players.forEach((c, i) => { const P = input.players[i].pilot, n = P.note; if (!n) return; P.note = null; const s = (praised[i] ||= { at: -99, n: {} }), now = game.race.time; if (c.finished || c.assists.autoDrive || now - s.at < 12 || (s.n[n.kind] || 0) >= 3) return; s.at = now; s.n[n.kind] = (s.n[n.kind] || 0) + 1; const text = PRAISE[n.kind](n); hudsOf(i).forEach((x) => x.say?.(text, 'teal', 1.8)); tell(i, text, 'teal', 1.8); }); }
   let lastEvent = 0;
   function readEvents() { // ids only grow, so the queue may be trimmed at any time
     for (const e of game.race?.events || []) { if (!(e.id > lastEvent)) continue; lastEvent = e.id; for (const x of huds) x.event?.(e); const f = EVENTS[e.type]; if (!f) continue; game.players.forEach((c, i) => { const own = e.car === c, [text, kind, all] = f(e, own); if (own || all) tell(i, text, kind, 3); }); for (const hud of huds) { if (hud.event) continue; const own = e.car === hud.view.car, [text, kind, all] = f(e, own); if (own || all) hud.say(text, kind); } }
@@ -101,7 +106,7 @@ export function createUI(ctx) {
     show(screen, g) {
       game = g; bind();
       if (screen === 'menu') { ui.endLoading(); clearStack(); dropHuds(); root.classList.remove('racing'); ui.open('main'); if (ui.after) { const a = ui.after; ui.after = null; ui.open(a); } }
-      else if (screen === 'race') { if (g.session?.attract) return; ui.endLoading(); clearStack(); count = null; lastEvent = 0; buildHuds(); root.classList.add('racing'); }
+      else if (screen === 'race') { if (g.session?.attract) return; ui.endLoading(); clearStack(); count = null; lastEvent = 0; praised = []; buildHuds(); root.classList.add('racing'); }
       else if (screen === 'results') { clearStack(); dropHuds(); ui.open('results'); }
       else ui.open(screen);
     },
@@ -128,7 +133,7 @@ export function createUI(ctx) {
       bind(); const W = root.clientWidth, H = root.clientHeight; if (W !== lastW || H !== lastH) { lastW = W; lastH = H; huds.forEach((x) => x.layout(W, H)); }
       top()?.tick?.(dt || 1 / 60);
       if (g.state === 'race' && huds.length) {
-        if (!g.paused) { readEvents(); coaches.forEach((c, i) => { c.update(dt); const tip = c.alert || c.tip; if (tip !== c.sent) { c.sent = tip; if (tip) tell(i, tip, 'tip', c.alert ? 30 : 7); else tell(i, '', 'tip', 0); } hudsOf(i).forEach((x) => x.coach(c)); }); ending(dt); }
+        if (!g.paused) { readEvents(); praise(); coaches.forEach((c, i) => { c.update(dt); const tip = c.alert || c.tip; if (tip !== c.sent) { c.sent = tip; if (tip) tell(i, tip, 'tip', c.alert ? 30 : 7); else tell(i, '', 'tip', 0); } hudsOf(i).forEach((x) => x.coach(c)); }); ending(dt); }
         huds.forEach((x) => x.update(g.paused ? 0 : dt));
       }
     },
@@ -140,6 +145,7 @@ export function createUI(ctx) {
   function missing() { for (let p = 0; p < (game.players?.length || 0); p++) { const c = game.players[p]; if (c.finished || c.assists.autoDrive || input.players[p].device !== 'phone') continue; const l = missingPhone(p); if (l) return `Phone ${l.index + 1} is not connected. Its seat is held.`; } return ''; }
   input.onSeat = (s, state, was) => {
     const n = `Phone ${s.index + 1}`; if (state === 'on') ui.toast(was === 'lost' ? `${n} is back` : `${n} connected`, 'seat' + s.index); else if (state === 'lost') ui.toast(`${n} lost contact`, 'warn');
+    const open = stack.find((q) => q.name === 'pause'); if (state === 'on' && open && ui.pauseWhy) open.say(ui.pauseWhy = missing() || `${n} is back. Resume when you are ready.`);
     if (state === 'on' || !inRace() || !missing()) return; const why = state === 'lost' ? `${n} disconnected. Its seat is held.` : `${n} left the game.`;
     if (count) { count.remove(); count = null; ui.pauseWhy = why; ui.open('pause'); } else if (racing()) pause(why); // also during the 3, 2, 1
   };

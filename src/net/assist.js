@@ -4,10 +4,17 @@ import { P } from '../physics/params.js';
 import { getLines } from '../ai/line.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
 
-const CAUTIOUS = 0.86, TRUSTED = 0.95;
+const CAUTIOUS = 0.9, TRUSTED = 0.955;
+/** Easy on its own laps a little slower than the opponents of that difficulty. What the player does well buys the pace back: `power` (boost on the straights) opens the
+ *  throttle further, `grip` (braking for corners) carries more speed through them, and a clean move around a car adds to both. Each is 0..1 and fades. */
+export function easyPace(level, power, grip) {
+  const q = 1 - clamp(level, 0, 1), k0 = 0.893 - 0.165 * q - 0.085 * q * q, k1 = 0.975 - 0.12 * q, t0 = 0.815 - 0.06 * q - 0.13 * q * q, t1 = 1 - 0.1 * q;
+  return { k: k0 + (k1 - k0) * grip, thr: t0 + (t1 - t0) * power };
+}
+const EARN = { boost: 0.2, brake: 0.36, lane: 0.25, fade: 0.05 }; // per second of boost on a straight, per well-timed stop, per move; lost per second
 /** One per player. lane: -1 left corridor, 0 racing line, 1 right corridor. */
 export function createPilot() {
-  const pilot = { lane: 0, trust: 0, brk: 0, w: 0, eI: 0, shift: 0, car: null, autoThrottle, easy, brakeHelp, setLane(d) { pilot.lane = clamp(pilot.lane + d, -1, 1); }, reset() { pilot.lane = pilot.w = pilot.eI = pilot.shift = 0; } };
+  const pilot = { lane: 0, power: 0, grip: 0, slack: 0, pressed: false, credit: 0, note: null, trust: 0, care: 0, extra: 0, brk: 0, w: 0, eI: 0, shift: 0, car: null, autoThrottle, easy, brakeHelp, setLane(d) { pilot.lane = clamp(pilot.lane + d, -1, 1); }, reset() { pilot.lane = pilot.w = pilot.eI = pilot.shift = pilot.power = pilot.grip = pilot.slack = pilot.credit = 0; } };
   const setup = (car) => { if (pilot.car !== car) { pilot.reset(); pilot.car = car; } };
 
   /** Throttle 0..1. With `lift` it eases off where the corner ahead needs it; without, it is simply held open. */
@@ -19,16 +26,32 @@ export function createPilot() {
   /** Brakes enough to make the corner ahead, from wherever the car is, and never helps the throttle past that speed.
    *  It is cautious by choice. A player who brakes for a corner is trusted with more speed through it, so braking yourself is quicker. */
   function brakeHelp(car, track, o, dt) {
-    const L = getLines(track), N = track.N, v = car.speed, i = car.trackIndex; let free = true; for (let n = 1; n <= 3 + v * 0.07; n++) free &&= v < L.race.vb[(i + n) % N] * CAUTIOUS - 1; // trust lasts until the corner is over
+    const L = getLines(track), N = track.N, v = car.speed, i = car.trackIndex; let free = true;
+    if (car.lastHit !== pilot.hit) { pilot.hit = car.lastHit; if (car.lastHit) pilot.care = 1; } pilot.care = clamp(pilot.care + (car.wheelsOff > 1 && v > 15 ? dt * 0.35 : -dt / 30), 0, 1); const shy = CAUTIOUS - 0.05 * pilot.care; // after running wide or a knock it leaves more margin for a while for (let n = 1; n <= 3 + v * 0.07; n++) free &&= v < L.race.vb[(i + n) % N] * shy - 1; // trust lasts until the corner is over
     pilot.trust = o.brake > 0.3 && v > 15 ? 1.2 : free ? Math.max(0, pilot.trust - dt) : pilot.trust;
+    if (pilot.trust > 0 && Math.abs(track.curv[i]) > 0.006 && car.wheelsOff < 2) pilot.extra = Math.max(pilot.extra, v - L.race.vb[i] * shy); else if (!pilot.trust) { if (pilot.extra > 1.6) pilot.note = { kind: 'brake', gain: pilot.extra }; pilot.extra = 0; } // what the player's own braking was worth in this corner
     if (v < 12 || car.gear < 0 || Math.abs(car.headingError) > 1.2) { pilot.brk = 0; return; }
-    const k = (pilot.trust > 0 ? TRUSTED : CAUTIOUS) * (1 - 0.05 * (car.damage || 0)) * (car.wheelsOff > 1 ? 0.9 : 1), r = (n) => L.race.vb[(i + n) % N] * k; let t = 1e9; for (let n = 1; n <= 3 + v * 0.07; n++) t = Math.min(t, r(n)); // vb already holds the braking zone before each corner
+    const k = (pilot.trust > 0 ? TRUSTED - 0.035 * pilot.care : shy) * (1 - 0.05 * (car.damage || 0)) * (car.wheelsOff > 1 ? 0.9 : 1), r = (n) => L.race.vb[(i + n) % N] * k; let t = 1e9; for (let n = 1; n <= 3 + v * 0.07; n++) t = Math.min(t, r(n)); // vb already holds the braking zone before each corner
     const over = v - t; let b = 0; if (over > 0.4) b = clamp(0.25 + over * 0.16, 0, 1) * (1 - 0.35 * Math.min(1, Math.abs(car.steer))); pilot.brk += clamp(b - pilot.brk, -dt * 9, dt * 7);
     if (pilot.brk > 0.04) { o.brake = Math.max(o.brake, pilot.brk); o.throttle = 0; } else if (over > -2.5) o.throttle = Math.min(o.throttle, clamp(0.3 - over * 0.28, 0, 1));
   }
-  /** Steers, throttles and, with `help`, brakes into `o`. The player's own brake only adds to it. */
-  function easy(car, cars, track, o, dt, help = true) {
-    setup(car); const L = getLines(track), N = track.N, v = car.speed, pos = ((car.s / track.length) * N + v * 0.016 / (track.length / N) + N) % N, i = Math.floor(pos), f = pos - i;
+  /** What the player adds in Easy. Boost counts on a straight, a brake press just before a corner counts once for that corner, and so does a lane change around a car in the way. */
+  function earning(car, cars, track, L, o, dt) {
+    const v = car.speed, i = car.trackIndex, far = L.toBrake[i] / Math.max(15, v), press = o.brake > 0.3, lane = pilot.lane; let pw = -EARN.fade * dt, gr = pw;
+    if (car.boost && car.ers > 0.03 && far > 0.6 && Math.abs(track.curv[i]) < 0.006) pw += EARN.boost * dt;
+    pilot.credit = Math.max(0, pilot.credit - dt); if (press && !pilot.pressed && v > 25 && far < 1.1 && !pilot.credit) { gr += EARN.brake; pilot.credit = 2.5; pilot.note = { kind: 'brake' }; } pilot.pressed = press;
+    if (lane !== pilot.was) { // was there someone ahead in the old lane, and is the new one free?
+      const side = (l) => track.at(l < 0 ? L.left.lateral : l > 0 ? L.right.lateral : L.race.lateral, car.s + 25); let block = false, free = true;
+      for (const c of cars) { if (c === car) continue; const g = (c.s - car.s + track.length) % track.length; if (g < 3 || g > 12 + v * 0.7) continue; if (Math.abs(c.lateral - side(pilot.was || 0)) < 2) block = true; if (Math.abs(c.lateral - side(lane)) < 2) free = false; }
+      if (block && free && !pilot.moved) { pw += EARN.lane; gr += EARN.lane; pilot.note = { kind: 'lane' }; pilot.moved = 4; } pilot.was = lane;
+    }
+    // nobody should win by watching: near the front a car left alone slowly goes off the boil, and is itself again as soon as the player does something
+    pilot.slack = clamp(pilot.slack + dt * (cars.length > 3 && v > 15 && car.position <= cars.length * 0.42 ? 0.006 : -0.004), 0, 0.18);
+    pilot.moved = Math.max(0, (pilot.moved || 0) - dt); const was = pilot.power; pilot.power = clamp(was + pw, 0, 1); if (was < 0.7 && pilot.power >= 0.7) pilot.note = { kind: 'boost' }; pilot.grip = clamp(pilot.grip + gr, 0, 1);
+  }
+  /** Steers, throttles and, with `help`, brakes into `o`. `level` is the race difficulty. The player's own brake only adds to it. */
+  function easy(car, cars, track, o, dt, help = true, level = 0.35) {
+    setup(car); const L = getLines(track); earning(car, cars, track, L, o, dt); const duel = cars.reduce((n, c) => n + (c.isPlayer ? 1 : 0), 0) > 1, E = easyPace(duel ? Math.min(level, 0.2) : level, pilot.power, pilot.grip), idle = pilot.slack * clamp(1 - (pilot.power + pilot.grip) * 1.5, 0, 1); E.k *= 1 - idle; E.thr *= 1 - idle; const N = track.N, v = car.speed, pos = ((car.s / track.length) * N + v * 0.016 / (track.length / N) + N) % N, i = Math.floor(pos), f = pos - i;
     pilot.w += clamp(pilot.lane - pilot.w, -dt * 0.9, dt * 0.9);
     const w = pilot.w, aw = Math.abs(w), R = L.race, S = w < 0 ? L.left : L.right, at = (a, n = i) => a[n] + (a[(n + 1) % N] - a[n]) * f, mix = (k, n) => at(R[k], n) + (at(S[k], n) - at(R[k], n)) * aw, ang = (A) => A.psi[i] + wrap(A.psi[(i + 1) % N] - A.psi[i]) * f;
     const base = mix('lateral'), e = clamp(car.lateral - base, -3, 3); pilot.eI = clamp(pilot.eI + e * dt * 1.4, -1.2, 1.2) * (1 - dt * 0.7);
@@ -37,9 +60,9 @@ export function createPilot() {
     let cap = 0; for (const q of car.wheels) cap += (q.fz || 0) * (q.mu || 1.6); cap = Math.max(8, cap / P.mass) * 0.97;
     const u = clamp((kc * v * v) / cap, -0.985, 0.985), al = Math.sign(u) * Math.tan(Math.asin(Math.abs(u)) / P.C) / P.B * P.aPk[0]; let d = v > 6 ? clamp(car.betaF, -0.3, 0.3) + al : clamp(Math.atan(3.5 * kc) + th * 0.6, -0.36, 0.36);
     // speed: the line's profile, a little inside the limit, and never into the back of a car in the same lane
-    let vT = mix('vb') * 0.915 * (1 - 0.05 * (car.tyreWear || 0) - 0.05 * (car.damage || 0)); const vN = mix('vb', (i + Math.round(v * 0.05)) % N) * 0.915;
+    let vT = mix('vb') * E.k * (1 - 0.05 * (car.tyreWear || 0) - 0.05 * (car.damage || 0)); const vN = mix('vb', (i + Math.round(v * 0.05)) % N) * E.k;
     for (const c of cars) { if (c === car || c.ghost > 0) continue; let g = c.s - car.s; if (g < -track.length / 2) g += track.length; if (g > 1 && g < 60 && Math.abs(c.lateral - car.lateral) < 2.2) vT = Math.min(vT, c.speed + (g - 6.5 - v * 0.05) * 1.1); }
-    const dv = vT - v, slope = clamp((vT - vN) * 10, 0, 60); let thr = clamp(0.3 + dv * 0.5 + v * v * 6e-5, 0, 1), brk = 0;
+    const dv = vT - v, slope = clamp((vT - vN) * 10, 0, 60); let thr = clamp(0.3 + dv * 0.5 + v * v * 6e-5, 0, v > 30 && !o.boostHeld && !car.boost ? E.thr : 1), brk = 0;
     if (dv < 0.3 && (slope > 6 || dv < -0.8)) { const need = slope + clamp(-dv, -1, 9) * 7 - 2 - (P.drag * v * v) / P.mass; brk = clamp((need / 48) * (1 + 12 / Math.max(12, v)), 0, 1); if (brk > 0.03) thr = 0; else brk = 0; } if (!help) brk = 0;
     if (car.wheelsOff > 1 && v > 15) thr = Math.min(thr, 0.55); if (Math.abs(car.betaR) > 0.2 && v > 8) thr *= 0.35;
     const he = car.headingError; if (Math.abs(he) > 1 && v < 16) { d = clamp(-he, -1, 1) * 0.4; thr = v < 7 ? 0.5 : 0.1; brk = car.forwardSpeed < -1 ? 0.6 : 0; } else if (Math.abs(he) > 1.2) { thr = 0; brk = 0.7; }

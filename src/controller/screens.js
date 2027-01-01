@@ -1,7 +1,7 @@
 // What the phone page is made of: words, drawings and markup. No behaviour here.
 import { MARK, WORDMARK, ICON } from '../ui/brand.js';
 export const PRESETS = ['easy', 'tilt', 'touch', 'pro'], KEYS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const ABOUT = { easy: ['Easy', 'The car steers itself. Swipe to change lane, then brake and boost.'], tilt: ['Tilt', 'Turn the phone like a wheel. The throttle is automatic.'], touch: ['Touch', 'Steer with your left thumb. The throttle is automatic.'], pro: ['Pro', 'Your own throttle, brake, gears and DRS.'] };
+export const ABOUT = { easy: ['Easy', 'The car steers itself. Boost, brake and change lanes to gain speed.'], tilt: ['Tilt', 'Turn the phone like a wheel. The throttle is automatic.'], touch: ['Touch', 'Steer with your left thumb. The throttle is automatic.'], pro: ['Pro', 'Your own throttle, brake, gears and DRS.'] };
 export const FIRST = { easy: 'Swipe the left side to change lane. Hold Brake or Boost on the right.', tilt: 'Turn the phone like a wheel. Hold the left half to brake, the right half to boost.', touch: 'Slide your left thumb to steer. Hold Brake or Boost on the right.', pro: 'Left thumb steers. Right thumb works the throttle and brake.' };
 // Preset drawings: a phone seen from the front, with what each hand does on it.
 const P0 = '<rect x="6" y="9" width="108" height="52" rx="5" fill="#0a1319" stroke="currentColor" stroke-width="2.4"/>', ART = {

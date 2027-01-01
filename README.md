@@ -47,7 +47,9 @@ The first phone gets seat 1, the second seat 2. If a phone drops out during a ra
 | Touch | Steer with one thumb, brake and boost with the other | Throttle, braking for corners |
 | Pro | Steering, throttle, brake, gears, DRS, boost | Nothing beyond your assists |
 
-The button at the bottom of the phone screen switches to the next preset, also during a race. The phone's settings have a left-handed layout. **Brake help** is on for Easy, Tilt and Touch, and off for Pro. It slows the car enough to get round each corner, and braking yourself is quicker. Each preset remembers its own setting. Keyboard and gamepad players find it in Race setup.
+The button at the bottom of the phone screen switches to the next preset, also during a race. The phone's settings have a left-handed layout. **Brake help** is on for Easy, Tilt and Touch, and off for Pro. It slows the car enough to get round each corner, and braking yourself is quicker. Each preset remembers its own setting. Keyboard and gamepad players find it in Race setup, where it is on at Beginner until you change it.
+
+Left alone, **Easy** laps slower than the opponents. Three things make it faster, and each fades again: boost on the straights opens the throttle further, a brake press just before a corner carries more speed through it, and a lane change around a car ahead adds to both.
 
 ### Motion steering
 
