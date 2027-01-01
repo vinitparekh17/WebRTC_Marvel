@@ -40,7 +40,7 @@ export function createFx(ctx) {
 
   /** Dense tyre smoke from a sliding contact patch. I = 0..1 intensity. */
   function smoke(x, y, z, vx, vy, vz, I, hint, ci, thin) {
-    ground(x, z, hint); const s = 0.68 + 0.12 * R(), b = 0.2 + 0.14 * R(), l = thin ? 0.6 + 0.8 * R() : 0.8 + 0.9 * R() + I * 0.4, big = thin ? 0.7 + 0.8 * R() : (1.2 + 1.5 * R()) * (0.4 + 0.75 * I);
+    ground(x, z, hint); const s = 0.68 + 0.12 * R(), b = 0.2 + 0.14 * R(), l = thin ? 0.6 + 0.8 * R() : 0.55 + 0.6 * R() + I * 0.2, big = thin ? 0.7 + 0.8 * R() : (1.2 + 1.5 * R()) * (0.4 + 0.75 * I);
     const a = thin ? (0.12 + 0.16 * R()) * (0.3 + 0.7 * thin) : (0.13 + 0.2 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
     puffs.emit(T, x + rs() * 0.1, y + 0.1, z + rs() * 0.1, vx + rs() * 0.9, vy + 0.25 + R() * 0.5, vz + rs() * 0.9, l, b, big, 2.4, thin ? 0.08 : 0.25 + 0.3 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12, ci + 1);
   }

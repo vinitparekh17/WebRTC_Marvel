@@ -38,9 +38,11 @@ void main(){
   // Tyre smoke knows its own car (a5.w): none inside the bodywork, and little between a following camera and the rear tyres, so the car stays readable.
   int ci = int(a5.w + .5) - 1;
   if (ci >= 0) {
+    near *= (1. - .75 * smoothstep(.15, .7, u)) * mix(.45, 1., smoothstep(5., 22., dist)); // thins fast, and more so for whoever drives into it
     vec4 C = uCar[ci]; vec2 rel = p.xz - C.xy, k = cameraPosition.xz - C.xy, left = vec2(C.w, -C.z); float along = dot(rel, C.zw), lat = abs(dot(rel, left)), kd = length(k);
     near *= 1. - .9 * smoothstep(-2.7, -2.1, along) * smoothstep(2.9, 2.3, along) * smoothstep(1.15 + size * .5, .8 + size * .3, lat);
     float chase = smoothstep(.55, .9, -dot(k, C.zw) / max(kd, .01)) * smoothstep(24., 11., kd);
+    near *= 1. - .68 * smoothstep(.9, .985, -dot(k, C.zw) / max(kd, .01)); // a follower looks along the whole trail: dozens of puffs stack up
     near *= 1. - chase * smoothstep(-.6, -2., along) * mix(.5, .93, smoothstep(2.2 + size, .9 + size * .8, lat));
   }
   vCol = vec4(a3.rgb, a3.a * near * smoothstep(0., .06, u) * pow(1. - u, 1.35));

@@ -12,18 +12,21 @@ attribute vec4 aS; varying vec2 vUv; varying vec3 vCol;
 void main(){
   const vec3 B = vec3(26., 9., 26.); vec3 p = aS.xyz * B + uWind * uTime * (.35 + .4 * aS.w) + vec3(sin(uTime * .7 + aS.w * 40.), sin(uTime * .9 + aS.x * 50.) * .7, cos(uTime * .6 + aS.y * 40.)) * .3;
   vec3 r = mod(p - cameraPosition + B * .5, B) - B * .5, wp = cameraPosition + r; float D = length(r); vec3 V = r / D;
-  float ph = .2 + 9. * pow(max(dot(V, uSunDir), 0.), 9.), sz = .005 + .008 * fract(aS.w * 7.3), px = D * .0009; float dim = min(1., sz * sz / (px * px)); sz = max(sz, px);
+  float zoom = projectionMatrix[1][1], sun = pow(max(dot(V, uSunDir), 0.), 7.), ph = 5. * sun, sz = .004 + .004 * fract(aS.w * 7.3), px = D * .0011 / zoom; // px: smallest size on screen, whatever the lens
+  sz = min(sz, px * 2.2); // never more than a pinprick, however close or however long the lens
+  float dim = min(1., sz * sz / (px * px)); sz = max(sz, px);
   vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   vec3 sv = uCamVel / 120.; vec2 s2 = vec2(dot(sv, R), dot(sv, U)); float sl = length(s2); vec2 ax = sl > 1e-4 ? s2 / sl : vec2(1., 0.); // motion streak while the camera moves
   vec2 q = ax * position.x * (sz + sl) + vec2(-ax.y, ax.x) * position.y * sz; wp += R * q.x + U * q.y; vUv = position.xy;
   float tw = .55 + .45 * sin(uTime * (2. + 5. * aS.y) + aS.x * 60.);
-  vCol = (uSunCol * ph + uSkyCol * .15) * RECIPROCAL_PI * .55 * tw * dim * smoothstep(.6, 2., D) * smoothstep(13., 7., D) * sz / (sz + sl * .6);
+  // only backlit motes catch the eye: none away from the sun, fewer against open sky, none through telephoto lenses
+  vCol = uSunCol * ph * RECIPROCAL_PI * .5 * smoothstep(.02, .25, sun) * mix(1., .35, smoothstep(.0, .12, V.y)) * smoothstep(3.6, 2.2, zoom) * tw * dim * smoothstep(.6, 2., D) * smoothstep(13., 7., D) * sz / (sz + sl * .6);
   vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
 }`, fragmentShader: FRAG_PARS + /* glsl */`
 varying vec2 vUv; varying vec3 vCol; void main(){
   #include <logdepthbuf_fragment>
-  float r = dot(vUv, vUv); if (r > 1.) discard; gl_FragColor = vec4(vCol * (1. - r) * (1. - r), 1.);
+  float r = dot(vUv, vUv); if (r > 1.) discard; gl_FragColor = vec4(min(vCol, vec3(.8)) * (1. - r) * (1. - r) * (1. - r), 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }` });
