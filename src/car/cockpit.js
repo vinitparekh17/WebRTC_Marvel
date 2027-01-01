@@ -9,7 +9,7 @@ const wheelM = new THREE.Matrix4().makeRotationX(-WHEEL_TILT).setPosition(...WHE
 export const wheelPoint = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(wheelM);
 
 const lerp3 = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
-export const ARM = { S: [0.198, 0.566, 0.0], E: [0.232, 0.468, 0.185], W: wheelPoint(0.1475, -0.062, -0.120).toArray() }; // left shoulder, elbow, wrist at rest
+export const ARM = { S: [0.198, 0.566, 0.0], E: [0.232, 0.468, 0.185], W: wheelPoint(0.1445, -0.080, -0.126).toArray() }; // left shoulder, elbow, wrist at rest
 export function buildCockpit(b, q) {
   const I = (n, m = 2) => Math.max(m, Math.round(n * q)), hero = q >= 0.7, mid = q > 0.3, F = { rough: 0.85 };
   /* helmet: superellipsoid with chin bar, painted from the livery atlas */
@@ -38,10 +38,11 @@ export function buildCockpit(b, q) {
     b.sweep('carbon', Array.from({ length: 9 }, (_, i) => { const a = (i / 8 - 0.5) * 2.5; return [Math.sin(a) * 0.1, 0.672, -0.05 - Math.cos(a) * 0.085]; }), circle(8, 0.5), () => [0.014, 0.05], { cap: 1 }); }
   /* arms: torso -> upper arm -> forearm -> wheel, posed by the two-bone solver in index.js */
   mirrorX((s) => {
-    const { S: Sh, E, W: Wr } = ARM, J = s > 0 ? 16 : 18, A = [[0.115, 0.578, -0.04], [0.185, 0.578, -0.012], [0.222, 0.532, 0.07], [0.238, 0.462, 0.165], [0.222, 0.462, 0.235], lerp3(E, Wr, 0.62), Wr, lerp3(E, Wr, 1.06)], n = I(20, 7), P = Array.from({ length: n + 1 }, (_, i) => bspline(A, i / n)), dot = (a, b, c, d) => (a[0] - b[0]) * (d[0] - c[0]) + (a[1] - b[1]) * (d[1] - c[1]) + (a[2] - b[2]) * (d[2] - c[2]), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), La = dist(Sh, E), Lb = dist(E, Wr);
-    const joints = (t, i) => { const p = P[clamp(i, 0, n)], u = dot(p, Sh, Sh, E) / La, f = dot(p, E, E, Wr) / Lb, e = (dot(p, E, Sh, E) / La + f) / 2; if (u < 0.06) return [0, J, smooth(-0.03, 0.06, u)]; if (f > Lb - 0.03) return [J + 1, 14, smooth(Lb - 0.03, Lb + 0.02, f)]; return [J, J + 1, smooth(-0.05, 0.05, e)]; };
+    const { S: Sh, E, W: Wr } = ARM, J = s > 0 ? 16 : 18, A = [[0.115, 0.578, -0.04], [0.185, 0.578, -0.012], [0.222, 0.532, 0.07], [0.238, 0.462, 0.165], [0.222, 0.462, 0.235], lerp3(E, Wr, 0.62), Wr, lerp3(E, Wr, 1.06)], n = I(30, 8), P = Array.from({ length: n + 1 }, (_, i) => bspline(A, i / n)), dot = (a, b, c, d) => (a[0] - b[0]) * (d[0] - c[0]) + (a[1] - b[1]) * (d[1] - c[1]) + (a[2] - b[2]) * (d[2] - c[2]), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), La = dist(Sh, E), Lb = dist(E, Wr);
+    const joints = (t, i) => { const p = P[clamp(i, 0, n)], u = dot(p, Sh, Sh, E) / La, f = dot(p, E, E, Wr) / Lb, e = (dot(p, E, Sh, E) / La + f) / 2; if (u < 0.06) return [0, J, smooth(-0.03, 0.06, u)]; if (f > Lb - 0.03) return [J + 1, 14, smooth(Lb - 0.03, Lb + 0.02, f)]; return [J, J + 1, smooth(-0.085, 0.085, e)]; };
     // sleeve: seamed cloth, gathered at the elbow and wrist
-    b.sweep('misc', P, circle(I(18, 6)), (t) => { const el = Math.exp(-(((t - 0.52) / 0.12) ** 2)), k = lerp(0.108, 0.064, smooth(0.1, 0.95, t)) + 0.003 * Math.sin(t * 46) * smooth(0.12, 0.3, t) - 0.003 * el; return [k, k * 0.96]; }, { s, joints, color: '#8a8d95', ...F, glow: 7, up: [0, 0, 1], cap: 0 });
+    b.sweep('misc', P, circle(I(24, 7)), (t) => { const el = Math.exp(-(((t - 0.52) / 0.12) ** 2)), k = lerp(0.108, 0.064, smooth(0.1, 0.95, t)) + 0.003 * Math.sin(t * 46) * smooth(0.12, 0.3, t) - 0.003 * el - 0.014 * smooth(0.74, 0.92, t); return [k, k * 0.96]; }, { s, joints, color: '#8a8d95', ...F, glow: 7, up: [0, 0, 1], cap: 0 });
+    if (hero) for (const [da, w] of [[0.9, 0.0095]]) b.sweep('misc', P, circle(4), (t) => [w, 0.0022], { s, joints, glow: 28, ...F, up: [0, 0, 1], cap: 0, shift: (t) => { const k = (lerp(0.108, 0.064, smooth(0.1, 0.95, t)) - 0.003 * Math.exp(-(((t - 0.52) / 0.12) ** 2))) / 2 + 0.0006; return [Math.cos(da) * k, Math.sin(da) * k * 0.96, da]; } }); // piping
     if (mid) gloves(b, s, I, hero);
   });
   if (mid) steeringWheel(b, q, hero);
@@ -56,23 +57,28 @@ export function buildCockpit(b, q) {
     mirrorX((s) => { b.blob('misc', [0.215, 0.61, 0.36], [0.008, 0.018, 0.03], 0.5, { s, color: '#22242a', rough: 0.4 }, null, I(8, 4)); b.blob('misc', [0.209, 0.615, 0.36], [0.005, 0.006, 0.006], 0.8, { s, color: s > 0 ? '#e0b010' : '#d01818', rough: 0.35 }, null, I(6, 4)); }); }
 }
 
-/** Driving glove on the grip: back of the hand, four fingers wrapped behind the rim, thumb on the face, cuff, seams and padding. */
+/** Driving glove. Each finger is one continuous tube from wrist to fingertip, so tendons, knuckles and the gaps between fingers are real geometry. */
 function gloves(b, s, I, hero) {
-  const G = { s, bone: 14, glow: 27, rough: 0.82 }, D = { ...G, color: '#2c2e35' }, L = { ...G, glow: 7, color: '#8a8d95' }, W = (p) => wheelPoint(...p).toArray(), path = (c, n) => Array.from({ length: n + 1 }, (_, i) => W(bspline(c, i / n)));
-  // hand: wrist towards the driver, knuckles outside the grip
-  const H = [[0.149, -0.055, -0.108], [0.150, -0.046, -0.090], [0.155, -0.026, -0.064], [0.1625, -0.006, -0.036], [0.1665, 0.0, -0.014], [0.166, 0.0, 0.000]], n = I(12, 5), up = [1, 0, 0];
-  b.sweep('misc', path(H, n), circle(I(18, 7), 0.84), (t) => [lerp(0.049, 0.031, smooth(0.15, 0.75, t)) - 0.006 * smooth(0.8, 1, t), lerp(0.052, 0.083, smooth(0.15, 0.72, t)) - 0.004 * smooth(0.9, 1, t)], { ...D, up, cap: 1, capLen: 0.25 });
-  // knuckle guard: team-coloured panel standing 2 mm proud of the back of the hand
-  if (hero) b.sweep('misc', path([[0.1685, -0.022, -0.056], [0.1745, -0.008, -0.036], [0.1775, -0.001, -0.014]], 6), circle(10, 0.7), (t) => [0.010, lerp(0.040, 0.064, t)], { ...L, up, cap: 2, capLen: 0.35 });
-  // cuff and strap
-  b.sweep('misc', path([[0.1465, -0.070, -0.132], [0.149, -0.055, -0.104], [0.150, -0.046, -0.090]], I(6, 3)), circle(I(20, 7)), (t) => [0.064 - 0.006 * t, 0.066 - 0.006 * t], { ...L, up, cap: 1, capLen: 0.06 });
-  if (hero) b.sweep('misc', path([[0.1480, -0.062, -0.117], [0.1492, -0.055, -0.104]], 2), circle(16), () => [0.0665, 0.0685], { ...G, color: '#121317', up, cap: 1, capLen: 0.03 });
-  for (let k = 0; k < 4; k++) { const y = 0.0305 - k * 0.0203, d = [0, 0.0025, 0.0015, -0.002][k], r = [0.0205, 0.021, 0.0203, 0.018][k], c = [[0.1645 + d, y * 0.96, -0.020], [0.1705 + d, y, -0.002], [0.1685 + d, y + 0.0005, 0.016], [0.157, y + 0.001, 0.0285], [0.141, y + 0.001, 0.0300], [0.1285, y, 0.0235], [0.1215, y, 0.0135]], m = hero ? 8 : 4;
-    const bulge = (t) => 1 + 0.10 * Math.exp(-(((t - 0.2) / 0.07) ** 2)) + 0.08 * Math.exp(-(((t - 0.55) / 0.07) ** 2)) - 0.05 * Math.exp(-(((t - 0.38) / 0.08) ** 2));
-    b.sweep('misc', path(c, m), circle(hero ? 8 : 5), (t) => { const e = lerp(r, r * 0.82, t) * bulge(t); return [e, e * 0.97]; }, { ...D, up: [0, 1, 0.3], cap: hero ? 2 : 1 });
-    if (hero) b.sweep('misc', path(c.slice(0, 5).map(([x, yy, z], i) => { const a = [-0.1, 0.25, 0.75, 1.3, 1.9][i]; return [x + Math.cos(a) * r * 0.49, yy, z + Math.sin(a) * r * 0.49]; }), 7), circle(4), () => [0.0024, 0.0016], { ...G, color: '#b9bcc4', up: [0, 1, 0.3], cap: 0 }); }
-  const th = [[0.155, -0.006, -0.056], [0.151, 0.017, -0.055], [0.140, 0.034, -0.049], [0.124, 0.0405, -0.038], [0.109, 0.0385, -0.0285], [0.102, 0.036, -0.026]]; b.sweep('misc', path(th, hero ? 11 : 4), circle(hero ? 11 : 5), (t) => { const e = lerp(0.031, 0.0205, smooth(0, 0.6, t)) * (1 + 0.07 * Math.exp(-(((t - 0.62) / 0.09) ** 2))); return [e, e * 0.88]; }, { ...D, up: [0, 1, 0.3], cap: hero ? 2 : 1 });
-  if (hero) b.sweep('misc', path(th.map(([x, y, z]) => [x + 0.001, y + 0.0035, z - 0.0115]), 9), circle(4), () => [0.0024, 0.0018], { ...G, color: '#b9bcc4', up: [0, 1, 0.3], cap: 0 });
+  const G = { s, bone: 14, glow: 27, rough: 0.9 }, D = { ...G, color: '#3a3d46' }, A = { ...G, glow: 28 }, W = (p) => wheelPoint(...p).toArray(), path = (c, n) => Array.from({ length: n + 1 }, (_, i) => W(bspline(c, i / n)));
+  const bump = (t, c, w) => Math.exp(-(((t - c) / w) ** 2));
+  for (let k = 0; k < 4; k++) { const y = 0.0345 - k * 0.0215, d = [0.0005, 0.003, 0.0015, -0.003][k], r = [0.0196, 0.0202, 0.0196, 0.0176][k], y0 = -0.050 - k * 0.0095, m = hero ? 13 : 6;
+    const c = [[0.142 + k * 0.001, y0 - 0.008, -0.112], [0.147 + k * 0.001, lerp(y0, y, 0.25), -0.092], [0.1605 + d, lerp(y0, y, 0.72), -0.066], [0.1725 + d, y, -0.038], [0.1775 + d, y + 0.0005, -0.014], [0.1745 + d, y + 0.001, 0.0085], [0.1625 + d, y + 0.001, 0.0265], [0.1465, y, 0.0315], [0.131, y, 0.0255], [0.1235, y, 0.0135]];
+    const size = (t) => { const e = lerp(r * 1.02, r * 0.86, smooth(0.35, 1, t)) * (1 + 0.15 * bump(t, 0.36, 0.05) + 0.10 * bump(t, 0.60, 0.05) + 0.05 * bump(t, 0.82, 0.05) - 0.07 * bump(t, 0.48, 0.05)); return [e, e * 0.96]; };
+    b.sweep('misc', path(c, m), circle(hero ? 9 : 5), size, { ...D, up: [0, 1, 0.2], cap: hero ? 2 : 1 });
+    if (!hero) continue;
+    // moulded guard on each knuckle and a raised seam down the back of the finger
+    const q = bspline(c, 0.345), e = bspline(c, 0.40), dx = e[0] - q[0], dz = e[2] - q[2], L = Math.hypot(dx, dz), N = [-dz / L, dx / L], sg = N[0] > 0 ? 1 : -1, off = (p, h) => [p[0] + N[0] * sg * h, p[1], p[2] + N[1] * sg * h];
+    b.sweep('misc', [0.27, 0.305, 0.345, 0.385, 0.42].map((t) => W(off(bspline(c, t), r * 0.50))), circle(6, 0.8), (t) => [0.0145 * (0.72 + 0.28 * Math.sin(t * Math.PI)), 0.0062], { ...A, up: [0, 1, 0.2], cap: 1, capLen: 0.3 });
+    b.sweep('misc', [0.455, 0.49, 0.525, 0.56].map((t) => W(off(bspline(c, t), r * 0.475))), circle(4), () => [0.0022, 0.0018], { ...G, color: '#9da1aa', up: [0, 1, 0.2], cap: 0 }); }
+  // palm and heel close the hand underneath the tendons
+  b.blob('misc', W([0.1535, -0.020, -0.066]), [0.0135, 0.036, 0.036], 0.9, { ...D, color: '#1c1d22' }, new THREE.Matrix4().makeRotationX(-WHEEL_TILT + 0.55), I(11, 4));
+  // thumb hooked along the inside of the grip, clear of the buttons
+  const th = [[0.145, -0.046, -0.094], [0.1405, -0.022, -0.086], [0.1335, 0.002, -0.070], [0.1275, 0.022, -0.052], [0.1255, 0.034, -0.0385], [0.1235, 0.0425, -0.0300]]; b.sweep('misc', path(th, hero ? 12 : 4), circle(hero ? 11 : 5), (t) => { const e = lerp(0.029, 0.0195, smooth(0.1, 0.7, t)) * (1 + 0.09 * bump(t, 0.66, 0.08)); return [e, e * 0.9]; }, { ...D, up: [1, 0, 0.3], cap: hero ? 2 : 1 });
+  if (hero) b.sweep('misc', path(th.slice(1).map(([x, y, z], i) => [x - 0.006, y + 0.004, z - [0.0125, 0.0115, 0.0095, 0.008, 0.007][i]]), 8), circle(4), () => [0.0022, 0.0018], { ...G, color: '#9da1aa', up: [1, 0, 0.3], cap: 0 });
+  // gauntlet, strap and pull tab; the open end follows the forearm so the wrist bends like cloth
+  const EB = s > 0 ? 17 : 19, cuffJ = (t) => [EB, 14, lerp(0.35, 1, smooth(0, 1, t))];
+  const cu = [[0.1420, -0.090, -0.146], [0.1440, -0.078, -0.124], [0.1455, -0.066, -0.106], [0.1475, -0.055, -0.092]]; b.sweep('misc', path(cu, I(8, 3)), circle(I(24, 7)), (t) => [0.069 - 0.016 * smooth(0, 0.8, t), 0.071 - 0.016 * smooth(0, 0.8, t)], { ...D, joints: (t) => cuffJ(t * 1.5), up: [1, 0, 0], cap: 1, capLen: 0.05 });
+  if (hero) { b.sweep('misc', path(cu.slice(0, 2), 2).map((p, i, a) => a[0].map((v, k) => v + (p[k] - v) * 0.45)), circle(I(24, 7)), (t) => [0.0718 - 0.001 * t, 0.0738 - 0.001 * t], { ...A, joints: (t) => cuffJ(t * 0.22), up: [1, 0, 0], cap: 1, capLen: 0.02 }); b.sweep('misc', path([[0.1436, -0.0805, -0.1285], [0.1450, -0.070, -0.112]], 2), circle(I(24, 7)), (t) => [0.0665 - 0.005 * t, 0.0685 - 0.005 * t], { ...G, joints: (t) => cuffJ(0.45 + t * 0.5), color: '#0f1013', up: [1, 0, 0], cap: 1, capLen: 0.02 }); }
 }
 
 export const DISPLAY = { w: 0.098, h: 0.058, y: 0.012, z: -0.0245 };
@@ -90,7 +96,7 @@ function steeringWheel(b, q, hero) {
   const D = DISPLAY; b.blob('misc', W(0, D.y, -0.0205), [D.w / 2 + 0.006, D.h / 2 + 0.006, 0.0035], 0.25, { ...O, color: '#050506', rough: 0.35 }, new THREE.Matrix4().makeRotationX(-WHEEL_TILT), I(10, 5));
   for (let k = 0; k < 15; k++) { const x = (7 - k) * 0.0072; b.blob('misc', W(x, 0.0525, -0.0215), [0.0026, 0.0026, 0.0022], 1, { ...O, glow: 10 + k, color: k < 5 ? '#0c9a2a' : k < 10 ? '#c21010' : '#3a28d8', rough: 0.2 }, null, 3); }
   const T = new THREE.Matrix4().makeRotationX(Math.PI / 2 - WHEEL_TILT);
-  const knob = (x, y, r, h, col, cap) => { const pts = [W(x, y, -0.019), W(x, y, -0.021 - h)]; b.sweep('misc', pts, circle(hero ? (r > 0.01 ? 18 : 10) : 5), () => [r * 2, r * 2], { ...O, color: '#1b1c20', rough: 0.45, up: [0, 1, 0], cap: 1, capLen: 0.12 }); b.sweep('misc', [W(x, y, -0.021 - h), W(x, y, -0.0225 - h)], circle(hero ? (r > 0.01 ? 18 : 10) : 5), () => [r * 1.58, r * 1.58], { ...O, color: col, rough: 0.35, up: [0, 1, 0], cap: hero ? 2 : 1, capLen: 0.14 }); };
+  const knob = (x, y, r, h, col, cap) => { const pts = [W(x, y, -0.019), W(x, y, -0.021 - h)]; b.sweep('misc', pts, circle(hero ? (r > 0.01 ? 16 : 10) : 5), () => [r * 2, r * 2], { ...O, color: '#1b1c20', rough: 0.45, up: [0, 1, 0], cap: 1, capLen: 0.12 }); b.sweep('misc', [W(x, y, -0.021 - h), W(x, y, -0.0225 - h)], circle(hero ? (r > 0.01 ? 16 : 10) : 5), () => [r * 1.58, r * 1.58], { ...O, color: col, rough: 0.35, up: [0, 1, 0], cap: hero ? 2 : 1, capLen: 0.14 }); };
   // buttons: x>0 is the driver's left
   for (const [x, y, c] of [[0.074, 0.043, '#e8e23a'], [0.093, 0.032, '#e0e0e0'], [0.074, 0.018, '#18a34a'], [0.094, 0.008, '#e06a10'], [-0.074, 0.043, '#d01818'], [-0.093, 0.032, '#1d6fe0'], [-0.074, 0.018, '#e8e23a'], [-0.094, 0.008, '#e8e8e8'], [0.074, -0.006, '#1d6fe0'], [-0.074, -0.006, '#c026d3']]) knob(x, y, 0.0062, 0.004, c);
   for (const [x, y, c] of [[0.052, -0.046, '#d8d8dc'], [0, -0.05, '#d01818'], [-0.052, -0.046, '#d8a010']]) { knob(x, y, 0.0125, 0.009, c); b.sweep('misc', [W(x, y + 0.002, -0.0325), W(x, y + 0.011, -0.0325)], circle(4), () => [0.0022, 0.0022], { ...O, color: '#ffffff', rough: 0.5, up: [0, 0, 1], cap: 0 }); }

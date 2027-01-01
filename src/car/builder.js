@@ -89,7 +89,7 @@ export class Builder {
     for (let k = 0; k < T.length; k += 3) c.idx.push(base + T[k], base + T[k + (flip ? 2 : 1)], base + T[k + (flip ? 1 : 2)]);
     if (!o.hard) { const W = new Map(); for (let k = 0; k < R * C; k++) { const i = k % C, r = (k / C) | 0; if (i && i < C - 1 && r && r < R - 1) continue; const q = `${Math.round(P[k * 3] * 2e4)},${Math.round(P[k * 3 + 1] * 2e4)},${Math.round(P[k * 3 + 2] * 2e4)}`; (W.get(q) || W.set(q, []).get(q)).push(k); }
       for (const L of W.values()) if (L.length > 1) { let x = 0, y = 0, z = 0; for (const k of L) { x += N[k * 3]; y += N[k * 3 + 1]; z += N[k * 3 + 2]; } for (const k of L) { N[k * 3] = x; N[k * 3 + 1] = y; N[k * 3 + 2] = z; } } }
-    for (let k = 0; k < R * C; k++) { const l = Math.hypot(N[k * 3], N[k * 3 + 1], N[k * 3 + 2]) || 1; c.pos.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); c.nor.push(N[k * 3] / l, N[k * 3 + 1] / l, N[k * 3 + 2] / l); }
+    for (let k = 0; k < R * C; k++) { if (o.nrm) { const q = o.nrm((k / C) | 0, k % C); if (q) { N[k * 3] = q.x; N[k * 3 + 1] = q.y; N[k * 3 + 2] = q.z; } } const l = Math.hypot(N[k * 3], N[k * 3 + 1], N[k * 3 + 2]) || 1; c.pos.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); c.nor.push(N[k * 3] / l, N[k * 3 + 1] / l, N[k * 3 + 2] / l); }
     c.n += R * C; if (o.thin) (c.thin ||= []).push(c.idx.length - T.length, c.idx.length);
   }
   /** Sweep a 2D loop along a 3D path. path: [[x,y,z],...]; size(t) -> [width, height]; loop: unit [[a,b]...] closed; up: reference. */
@@ -100,7 +100,7 @@ export class Builder {
     this.patch(name, R, L + 1, (i, j, v) => {
       let k = clamp(i - cap, 0, n - 1), sc = 1, off = 0; const [w, h] = size(k / (n - 1), k);
       if (cap) { if (i < cap) { sc = i === 0 ? 0 : 0.72; off = -(i === 0 ? 1 : 0.7) * Math.min(w, h) * (o.capLen ?? 0.5); } else if (i >= cap + n) { const e = i - cap - n + 1; sc = e === cap ? 0 : 0.72; off = (e === cap ? 1 : 0.7) * Math.min(w, h) * (o.capLen ?? 0.5); } }
-      const q = loop[j % L], [a, b, t] = F[k], x = q[0] * w * sc, y = q[1] * h * sc; v.x = P[k].x + a.x * x + b.x * y + t.x * off; v.y = P[k].y + a.y * x + b.y * y + t.y * off; v.z = P[k].z + a.z * x + b.z * y + t.z * off;
+      const q = loop[j % L], [a, b, t] = F[k], Q = o.shift ? o.shift(k / (n - 1)) : null, x = Q ? Q[0] + Math.cos(Q[2]) * q[1] * h * sc - Math.sin(Q[2]) * q[0] * w * sc : q[0] * w * sc, y = Q ? Q[1] + Math.sin(Q[2]) * q[1] * h * sc + Math.cos(Q[2]) * q[0] * w * sc : q[1] * h * sc; v.x = P[k].x + a.x * x + b.x * y + t.x * off; v.y = P[k].y + a.y * x + b.y * y + t.y * off; v.z = P[k].z + a.z * x + b.z * y + t.z * off;
       v.w = o.w ? o.w(k / (n - 1)) : 0; if (o.joints) [v.b, v.b2, v.w] = o.joints(k / (n - 1), k); if (o.uv) o.uv(v, len[k], j / L, len[n - 1]);
     }, o);
   }

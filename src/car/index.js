@@ -7,7 +7,7 @@ import { buildWheels, HUBS } from './wheels.js';
 import { buildCockpit, WHEEL_C, WHEEL_TILT, HEAD, DISPLAY, ARM } from './cockpit.js';
 import { createMaterials } from './materials.js';
 import { carbonTexture, panelTexture, tyreTextures, shadowTexture, createScreen, canvasTex } from './textures.js';
-import { paintLivery } from './livery.js';
+import { paintLivery, kit } from './livery.js';
 import { createRide } from './ride.js';
 
 const LODS = [['hero', 1, 0, 0], ['mid', 0.42, 15, 9.5], ['far', 0.16, 55, 38]]; // name, tessellation, switch distance in m for a player's car and for a bot's
@@ -15,7 +15,7 @@ const COMPOUND = { soft: '#d8182a', medium: '#f0b90b', hard: '#e8e8e8' };
 let shared = null, refs = 0;
 function acquire(quality) {
   refs++; if (shared) return shared;
-  const occ = new Builder(), lods = LODS.map(([, q], i) => { const b = i ? new Builder() : occ; buildBody(b, i ? q : 0.77); buildAero(b, i ? q : 0.74); buildWheels(b, q); buildCockpit(b, i ? q : 0.80); b.bakeAO(occ); const g = {}; for (const n of ['paint', 'carbon', 'misc', 'tyre']) g[n] = b.geometry(n); g.tris = b.tris(); return g; });
+  const occ = new Builder(), lods = LODS.map(([, q], i) => { const b = i ? new Builder() : occ; buildBody(b, i ? q : 0.74); buildAero(b, i ? q : 0.74); buildWheels(b, i ? q : 0.94); buildCockpit(b, i ? q : 0.75); b.bakeAO(occ); const g = {}; for (const n of ['paint', 'carbon', 'misc', 'tyre']) g[n] = b.geometry(n); g.tris = b.tris(); return g; });
   const sg = new THREE.PlaneGeometry(3.2, 6.4).rotateX(-Math.PI / 2).rotateY(Math.PI); sg.translate(0, 0.014, 0.1);
   const T = quality.textures || 1024, screen = createScreen();
   shared = { lods, carbon: carbonTexture(), panel: panelTexture(Math.min(2048, T)), tyre: tyreTextures(Math.min(2048, T)), shadowTex: shadowTexture(), shadowGeo: sg, screen,
@@ -46,7 +46,7 @@ export function createCarVisual({ quality, team, driver, isPlayer, renderer }) {
   const tilt = new THREE.Quaternion().setFromAxisAngle(X, -WHEEL_TILT); bones[14].quaternion.copy(tilt); rig.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones, bones.map((b) => b.matrixWorld.clone().invert())); group.add(rig);
   const T = quality.textures || 1024, max = renderer?.capabilities?.maxTextureSize || 4096, size = Math.min(max, isPlayer && T >= 2048 ? 4096 : T >= 2048 ? 2048 : T);
-  const livery = canvasTex(paintLivery(team, driver, size), true, 16), suit = { voltaic: '#23262d', nordlys: '#dfe6f2', aurelia: '#b01026', kestrel: '#e6dcb8', mistral: '#f0f2f5', tanuki: '#e06a08' }[team.id] || team.colors[0], M = createMaterials(S, livery, suit, team.colors[0]), U = M.U;
+  const livery = canvasTex(paintLivery(team, driver, size), true, 16), [suit, accent] = kit(team), M = createMaterials(S, livery, suit, team.colors[0], accent), U = M.U;
   const lod = new THREE.LOD(), I = new THREE.Matrix4();
   LODS.forEach(([name, , near, bot], i) => { const g = new THREE.Group(); g.name = name; for (const k of ['paint', 'carbon', 'misc', 'tyre']) { const m = new THREE.SkinnedMesh(S.lods[i][k], M[k]); m.bind(skeleton, I); m.boundingSphere = S.lods[i][k].boundingSphere; m.boundingBox = S.lods[i][k].boundingBox; m.castShadow = k !== 'misc'; m.receiveShadow = true; m.name = `${name}:${k}`; g.add(m); } lod.addLevel(g, isPlayer ? near : bot, 0.08); });
   // long lenses must not drop detail: scale distance by field of view
@@ -68,7 +68,7 @@ export function createCarVisual({ quality, team, driver, isPlayer, renderer }) {
       const front = i < 2, p = car.brake * Math.min(1, car.speed / 45) * (front ? 1 : 0.72); st.heat[i] += (p > st.heat[i] ? (p - st.heat[i]) * k(1.9) : (p - st.heat[i]) * k(0.55 + car.speed * 0.006)); U.uGlow.value[i] = clamp((st.heat[i] - 0.12) / 0.8);
     }
     st.drs += ((car.drs ? 1 : 0) - st.drs) * k(14); bones[13].rotation.x = -st.drs * 0.56; // leading edge lifts, opening the slot
-    const steer = ((W[0].steer || 0) + (W[1].steer || 0)) / 2; st.sw += (clamp(steer * 3.4, -1.35, 1.35) - st.sw) * k(30); bones[14].quaternion.copy(tilt).multiply(qB.setFromAxisAngle(Z, -st.sw)); poseArm(bones, 1, 16); poseArm(bones, -1, 18);
+    const steer = ((W[0].steer || 0) + (W[1].steer || 0)) / 2; st.sw += (clamp(steer * 3.2, -1.25, 1.25) - st.sw) * k(30); bones[14].quaternion.copy(tilt).multiply(qB.setFromAxisAngle(Z, -st.sw)); poseArm(bones, 1, 16); poseArm(bones, -1, 18);
     st.head += (clamp((car.gLat || 0) * 0.035, -0.16, 0.16) - st.head) * k(6); st.nod += (clamp((car.gLong || 0) * 0.02, -0.1, 0.09) - st.nod) * k(7); bones[15].rotation.set(-st.nod * 0.8, clamp(steer * 0.7, -0.22, 0.22), st.head);
     U.uTime.value = t; const recover = car.speed > 8 && car.throttle < 0.05 && car.brake < 0.4 || (game?.race?.phase === 'grid') || game?.weather?.rain > 0.2; U.uGlow.value[4] = recover ? (Math.sin(t * 26) > -0.1 ? 9 : 0.4) : 0.35;
     const rev = clamp(((car.rpm || 0) - 7000) / 5000); U.uRev.value = rev;

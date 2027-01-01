@@ -5,6 +5,7 @@ import { G } from './body.js';
 import { canvas, hash } from './textures.js';
 const K = '#000000';
 const FONT = '"Arial Black", "Helvetica Neue", "Liberation Sans", Arial, sans-serif';
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 
 class Painter {
@@ -21,16 +22,16 @@ class Painter {
   text(str, X, Y, h, col, o = {}) { const x = this.x; x.save(); x.translate(X, Y); if (this.s < 0) x.scale(-1, 1); x.rotate(o.rot || 0); x.transform(1, 0, o.skew ?? -0.18, 1, 0, 0); x.scale((o.wide || 1), 1); x.font = `${o.w || 900} 100px ${FONT}`; x.scale(h / 72, h / 72); x.letterSpacing = `${o.track || 0}px`; x.textAlign = o.align || 'center'; x.textBaseline = 'alphabetic'; if (o.max) { const m = x.measureText(str).width * h / 72 * (o.wide || 1); if (m > o.max) x.scale(o.max / m, 1); } if (o.stroke) { x.strokeStyle = o.stroke; x.lineWidth = o.sw || 14; x.lineJoin = 'round'; x.strokeText(str, 0, 36); } x.fillStyle = col; x.fillText(str, 0, 36); x.restore(); }
   grad(x0, y0, x1, y1, stops) { const g = this.x.createLinearGradient(x0, y0, x1, y1); stops.forEach(([t, c]) => g.addColorStop(t, c)); return g; }
 }
-const SPONSORS = { aurelia: ['VESKORIN', 'ORRIN & CO', 'MEZZANO'], nordlys: ['PELAGO', 'ISBRE', 'VESKORIN'], kestrel: ['TRELLIS', 'OAKMERE', 'PELAGO'], voltaic: ['QUILLON', 'VESKORIN', 'GRIDLINE'], mistral: ['ALTIMA PEAK', 'ORRIN & CO', 'NEVISE'], tanuki: ['HOSHI', 'TRELLIS', 'KITE LABS'] };
+const SPONSORS = { aurelia: ['VESKORIN', 'ORRIVELL', 'MEZZANO'], nordlys: ['PELAVANE', 'ISKARVE', 'VESKORIN'], kestrel: ['THRENDLE', 'OAKMERE', 'PELAVANE'], voltaic: ['QUILLON', 'VESKORIN', 'GRIDEVAR'], mistral: ['ALTIMA PEAK', 'ORRIVELL', 'NEVISE'], tanuki: ['HOSHIRUNE', 'THRENDLE', 'KITE LABS'] };
 
 /** Per-team artwork. Each entry paints base + graphics; decals are laid on top afterwards. ink = colour for the title sponsor on the sidepod. */
 const DESIGN = {
-  aurelia(p, [r, w, g]) { // rosso with a cream spear rising from the undercut and a gold keyline
-    const dk = mix(r, '#2a0008', 0.62);
-    p.skin(REG.body, (x, X) => { x.fillStyle = r; x.fillRect(-1, 0, 5, 2); x.fillStyle = p.grad(X(-0.4), 0, X(-2.2), 0, [[0, r], [1, dk]]); x.fillRect(X(-0.4), 0, 3, 2);
-      const f = (q) => G.valley + 0.02 + 0.36 * Math.pow(Math.max(0, (X(-0.35) - q) / 0.95), 1.3) * (q < X(-0.35) ? 1 : 0) + 0; p.band(X(-0.95), X(-2.4), (q) => G.edge - 0.06 - (q - X(-0.95)) * 0.52, () => 2, w); p.band(X(-0.95), X(-2.4), (q) => G.edge - 0.086 - (q - X(-0.95)) * 0.52, (q) => G.edge - 0.07 - (q - X(-0.95)) * 0.52, g); });
-    p.skin(REG.tub, (x, X) => { x.fillStyle = r; x.fillRect(-1, 0, 5, 2); const e = X(0.62), up = (q) => 0.088 + q * 0.06 + 0.195 * Math.pow(q / e, 4), lo = (q) => 0.21 + q * 0.1 - 0.02 * Math.pow(q / e, 5); p.band(0, e, up, lo, w); p.band(0, e + 0.1, (q) => up(q) - 0.014, (q) => up(q) - 0.006, g); });
-    return { ink: w, num: w, fin: r, wing: r, wing2: w, ep: r, epInk: w, halo: r, mir: w, sw: [r, w, g], top: w, tubInk: r, tubG: 0.315, noseInk: r, noseG: 0.215 };
+  aurelia(p, [r, w, g]) { // burgundy; a rising sun of ivory and jade arcs fills the tail
+    const dk = mix(r, '#1d020b', 0.55), cx = -1.78, cy = 1.12, ring = (x, X, R, W, c) => { x.strokeStyle = c; x.lineWidth = W; x.beginPath(); x.arc(X(cx), cy, R, 0, 7); x.stroke(); };
+    p.skin(REG.body, (x, X) => { x.fillStyle = p.grad(X(0.5), 0, X(-1.9), 0, [[0, r], [0.45, r], [1, dk]]); x.fillRect(-1, 0, 5, 2); x.fillStyle = w; x.beginPath(); x.arc(X(cx), cy, 0.50, 0, 7); x.fill(); x.fillStyle = r; x.beginPath(); x.arc(X(cx), cy, 0.33, 0, 7); x.fill(); x.fillStyle = g; x.beginPath(); x.arc(X(cx), cy, 0.24, 0, 7); x.fill();
+      ring(x, X, 0.555, 0.045, g); ring(x, X, 0.645, 0.026, w); ring(x, X, 0.715, 0.013, g); ring(x, X, 0.765, 0.006, w); });
+    p.skin(REG.tub, (x, X) => { x.fillStyle = r; x.fillRect(-1, 0, 5, 2); p.poly([[-0.1, 0], [X(1.52), 0], [X(2.2), 0.062], [-0.1, 0.082]], w); p.poly([[X(1.46), 0], [X(1.36), 0], [X(2.2), 0.084], [-0.1, 0.104], [-0.1, 0.09], [X(2.2), 0.07]], g); p.band(X(0.95), X(-0.6), (q) => 0.235 - 0.02 * Math.cos(q), (q) => 0.243 - 0.02 * Math.cos(q), g); });
+    return { ink: w, num: w, fin: w, wing: r, wing2: w, ep: r, epInk: w, halo: w, mir: g, sw: [r, w, g], top: w, tubInk: w, tubG: 0.315, noseInk: w, noseG: 0.215, noseNum: r, suit: r, acc: w };
   },
   nordlys(p, [n, m, i]) { // deep navy with aurora curtains
     p.skin(REG.body, (x, X) => { x.fillStyle = p.grad(0, 0, 0, 1.5, [[0, '#071533'], [0.5, n], [1, '#061029']]); x.fillRect(-1, 0, 5, 2);
@@ -51,19 +52,21 @@ const DESIGN = {
     p.skin(REG.tub, (x, X) => { x.fillStyle = d; x.fillRect(-1, 0, 5, 2); p.poly([[-0.1, 0], [0.42, 0], [0.62, 0.07], [0.5, 0.075], [0.9, 0.17], [0.4, 0.15], [0.5, 0.2], [-0.1, 0.4]], y); p.poly([[X(1.5), 0.13], [X(0.7), 0.19], [X(0.8), 0.22], [X(-0.2), 0.34], [X(0.6), 0.30], [X(0.55), 0.27]], y); p.poly([[X(1.2), 0.3], [X(-0.5), 0.5], [X(-0.5), 2], [X(1.4), 2]], K); });
     return { ink: y, num: y, fin: d, wing: K, wing2: y, ep: y, epInk: '#15181d', halo: K, mir: y, sw: [d, y, s], top: y };
   },
-  mistral(p, [b, w, k]) { // glacier facets: blue into white, coral accents
-    const facet = (x, x0, x1, g0, g1, f) => { const n = 13, m = 7; for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const P = (a, c) => [x0 + (x1 - x0) * (a + (a > 0 && a < n ? (hash(a * 7 + c * 13) - 0.5) * 0.8 : 0)) / n, g0 + (g1 - g0) * (c + (c > 0 && c < m ? (hash(a * 3 + c * 29) - 0.5) * 0.8 : 0)) / m], A = P(i, j), B = P(i + 1, j), C = P(i + 1, j + 1), D = P(i, j + 1); for (const [q, T] of [[0, [A, B, C]], [1, [A, C, D]]]) { const u = (i + q * 0.5 + 0.5) / n, v = (j + 0.5) / m, c = f(u, v, hash(i * 31 + j * 17 + q * 5)); if (c) { p.poly(T, c); x.strokeStyle = c; x.lineWidth = 0.002; x.stroke(); } } } };
-    p.skin(REG.body, (x, X) => { x.fillStyle = b; x.fillRect(-1, 0, 5, 2); facet(x, X(-0.35), X(-2.4), 0, 1.6, (u, v, h) => { const t = u * 1.35 + v * 0.25 - 0.32 + (h - 0.5) * 0.55; return t < 0.05 ? mix(b, '#0a4aa8', h * 0.45) : t < 0.35 ? mix(b, w, 0.25 + h * 0.3) : t < 0.55 ? mix(w, b, h * 0.3) : w; }); });
-    p.skin(REG.tub, (x, X) => { x.fillStyle = b; x.fillRect(-1, 0, 5, 2); facet(x, -0.1, X(0.9), 0, 0.8, (u, v, h) => { const t = 1.05 - u * 1.3 - v * 0.25 + (h - 0.5) * 0.4; return t < 0.05 ? mix(b, '#0a4aa8', h * 0.35) : t < 0.35 ? mix(b, w, 0.3 + h * 0.3) : w; }); p.poly([[-0.1, 0], [0.16, 0], [0.26, 0.4], [-0.1, 0.4]], k); });
-    return { ink: w, num: k, fin: w, wing: b, wing2: k, ep: w, epInk: b, halo: w, mir: k, sw: [b, w, k], top: b };
+  mistral(p, [b, w, k]) { // violet over ivory, parted by a long gust of apricot and lilac streamlines
+    const lil = mix(b, w, 0.45), deep = mix(b, '#170b46', 0.6), gust = (X, k0) => (q) => { const t = Math.max(0, q - X(-0.50)); return 1.20 - k0 - 0.62 * (1 - Math.exp(-t * 1.5)) + 0.055 * Math.sin(t * 5.2 + k0 * 9) * Math.min(1, t * 2); };
+    p.skin(REG.body, (x, X) => { x.fillStyle = p.grad(0, 0, 0, 1.1, [[0, deep], [0.42, b], [1, b]]); x.fillRect(-1, 0, 5, 2); const a = X(-0.50), e = X(-2.5); p.band(a, e, gust(X, 0), () => 2, w); p.band(a, e, gust(X, 0.055), gust(X, 0), k); p.band(a + 0.02, e, gust(X, 0.105), gust(X, 0.082), w); p.band(a + 0.05, e, gust(X, 0.15), gust(X, 0.138), lil); p.band(a + 0.10, e, gust(X, 0.195), gust(X, 0.188), k); });
+    p.skin(REG.tub, (x, X) => { x.fillStyle = b; x.fillRect(-1, 0, 5, 2); const f = (h) => (q) => h - 0.055 * Math.sin(q * 2.1) * Math.min(1, q) - 0.02 * q; p.band(-0.1, X(1.45), () => 0, (q) => 0.105 * Math.pow(Math.max(0, 1 - q / X(1.42)), 0.7), w); p.band(-0.1, X(1.40), (q) => 0.105 * Math.pow(Math.max(0, 1 - q / X(1.42)), 0.7), (q) => 0.105 * Math.pow(Math.max(0, 1 - q / X(1.42)), 0.7) + 0.016 * Math.max(0, 1 - q / X(1.42)) + 0.002, k); p.band(X(1.3), X(-0.6), f(0.235), f(0.226), lil); p.band(X(1.15), X(-0.6), f(0.213), f(0.208), k); });
+    return { ink: w, num: w, fin: w, wing: b, wing2: w, ep: w, epInk: b, halo: b, mir: k, sw: [b, w, k], top: w, tubInk: w, noseInk: w, noseG: 0.2, noseNum: b, suit: '#ece7dc', acc: b };
   },
-  tanuki(p, [o, n, c]) { // orange over ink blue, wave scales dissolving between the two
-    const scales = (x, x0, x1, g0, g1, f, r = 0.062) => { let j = 0; for (let g = g0; g < g1; g += r * 0.5, j++) for (let a = x0 + (j & 1 ? r : 0); a < x1; a += r * 2) { const t = f(a, g); if (t <= 0) continue; for (const [q, col] of [[1, n], [0.74, o], [0.5, n]]) { x.fillStyle = col; x.beginPath(); x.arc(a, g, r * q * Math.min(1, t * 1.4), 0, 7); x.fill(); } } };
-    p.skin(REG.body, (x, X) => { x.fillStyle = o; x.fillRect(-1, 0, 5, 2); scales(x, X(-0.55), X(-2.5), 0.1, 1.6, (a, g) => (a - X(-0.72)) * 1.6 + (g - 0.9) * 1.1 - 0.15); p.band(X(-1.35), X(-2.5), (q) => 1.15 - (q - X(-1.35)) * 1.0, () => 2, n); p.band(X(-1.33), X(-2.5), (q) => 1.12 - (q - X(-1.35)) * 1.0, (q) => 1.155 - (q - X(-1.35)) * 1.0, c); });
-    p.skin(REG.tub, (x, X) => { x.fillStyle = o; x.fillRect(-1, 0, 5, 2); p.poly([[-0.1, 0], [0.34, 0], [0.5, 0.5], [-0.1, 0.6]], n); p.poly([[0.34, 0], [0.38, 0], [0.54, 0.5], [0.5, 0.5]], c); scales(x, 0.42, X(1.3), 0.0, 0.7, (a) => (1.05 - a) * 1.3, 0.045); });
-    return { ink: n, num: '#ffffff', fin: n, wing: n, wing2: o, ep: o, epInk: n, halo: n, mir: c, sw: [o, n, c], top: n };
+  tanuki(p, [o, n, c]) { // mustard engine cover over an indigo flank; seigaiha waves carry one into the other
+    const wave = (x, x0, x1, g0, g1, f, r) => { let j = 0; for (let g = g0; g < g1; g += r * 0.5, j++) for (let a = x0 + (j & 1 ? r : 0); a < x1; a += r * 2) { if (f(a, g) <= 0) continue; for (const [q, col] of [[1, c], [0.90, n], [0.68, o], [0.44, n], [0.22, c]]) { x.fillStyle = col; x.beginPath(); x.arc(a, g, r * q, 0, 7); x.fill(); } } };
+    p.skin(REG.body, (x, X) => { x.fillStyle = o; x.fillRect(-1, 0, 5, 2); const top = (q) => G.valley + 0.06 + 0.30 * smoothstep(X(-0.45), X(-1.5), q), r = 0.058; p.band(-1, X(-2.6), top, () => 2, n); wave(x, X(-0.66), X(-2.5), G.valley - 0.04, 1.35, (a, g) => (g > top(a) - 0.05 && a > X(-0.74) + (1.0 - g) * 0.5 ? 1 : 0), r); p.band(-1, X(-0.62), (q) => top(q) - 0.014, top, c); });
+    p.skin(REG.tub, (x, X) => { x.fillStyle = o; x.fillRect(-1, 0, 5, 2); p.band(-0.1, 4, (q) => 0.135 + 0.10 * smoothstep(0.2, 2.2, q), () => 2, n); p.band(-0.1, 4, (q) => 0.123 + 0.10 * smoothstep(0.2, 2.2, q), (q) => 0.135 + 0.10 * smoothstep(0.2, 2.2, q), c); p.poly([[-0.1, 0], [0.17, 0], [0.13, 0.6], [-0.1, 0.6]], n); p.poly([[0.17, 0], [0.19, 0], [0.15, 0.6], [0.13, 0.6]], c); });
+    return { ink: c, num: n, fin: n, wing: o, wing2: n, ep: n, epInk: c, halo: n, mir: o, sw: [n, o, c], top: n, tubInk: c, noseInk: c, noseG: 0.225, noseNum: n, capInk: n, suit: n, acc: o };
   },
 };
+/** Overalls and piping that go with each team's artwork. */
+export const kit = (team) => { const C = team.colors, K2 = { aurelia: [C[0], C[1]], nordlys: ['#dfe6f2', C[0]], kestrel: ['#e6dcb8', C[0]], voltaic: ['#23262d', C[1]], mistral: ['#ece7dc', C[0]], tanuki: [C[1], C[0]] }[team.id]; return K2 || [C[0], C[1]]; };
 const lum = (h) => { const c = new THREE.Color(h); return c.r * 0.3 + c.g * 0.6 + c.b * 0.1; };
 const contrast = (bg, a, b) => (Math.abs(lum(bg) - lum(a)) > Math.abs(lum(bg) - lum(b)) ? a : b);
 
@@ -76,8 +79,8 @@ export function paintLivery(team, driver, size) {
     p.band(-0.1, 3, (q) => G.side + 0.105 + 0.05 * Math.sin(q * 1.6), () => 2, K); p.band(-0.1, 3, (q) => G.side + 0.095 + 0.05 * Math.sin(q * 1.6), (q) => G.side + 0.105 + 0.05 * Math.sin(q * 1.6), D.sw[2]); p.poly([[X(-2.02), 0], [X(-1.9), 1], [4, 1], [4, 0]], K);
     p.text(team.sponsor, X(-0.13), G.edge - 0.022, 0.118, D.ink, { max: 0.92, wide: 1.05 }); // title sponsor on the pod flank
     p.text(SP[0], X(0.13), G.valley + 0.30, 0.05, D.ink, { max: 0.42 });
-    p.text(SP[1], X(-1.2), G.valley - 0.09, 0.052, contrast(D.fin === '#000000' ? '#111' : D.sw[0], wht, dark), { max: 0.5, rot: 0.1 });
-    p.text(num, X(-0.52), G.valley * 0.48, 0.15, D.num, { stroke: K, sw: 10 }); // engine cover number
+    p.text(SP[1], X(-1.2), G.valley - 0.09, 0.052, D.capInk || contrast(D.fin === '#000000' ? '#111' : D.sw[0], wht, dark), { max: 0.5, rot: 0.1 });
+    p.text(num, X(-0.52), G.valley * 0.48, 0.15, D.num, { stroke: lum(D.num) > 0.25 ? K : wht, sw: 10 }); // engine cover number
     p.text('TORVA', X(-1.68), G.valley - 0.12, 0.034, wht, { rot: 0.14 }); p.text('HALCYON GP', X(-0.12), G.side + 0.075, 0.026, wht, { track: 6, skew: 0 });
     p.text('!', X(-0.45), G.valley - 0.10, 0.03, '#e8c81a', { skew: 0 });
   });
@@ -86,8 +89,8 @@ export function paintLivery(team, driver, size) {
     p.text(SP[2], X(1.06), D.tubG || 0.30, 0.055, D.tubInk || contrast(D.sw[0], wht, dark), { max: 0.5, rot: 0.07 }); p.text(team.sponsor, X(2.37), (D.noseG || 0.20) - 0.035, 0.05, D.noseInk || contrast(D.sw[0], wht, dark), { max: 0.34, rot: 0.03 });
     c.fillStyle = '#e02222'; c.beginPath(); c.arc(X(0.68), 0.30, 0.017, 0, 7); c.fill(); p.text('E', X(0.68), 0.30, 0.02, '#fff', { skew: 0 }); });
   p.box(REG.tub, (c, r) => { c.translate(0, r.h / 2); const at = (z) => r.z0 - z; // on the centreline, read from the front
-    c.save(); c.translate(at(2.38), 0); c.rotate(Math.PI / 2); c.scale(1, 1 / 1); p.text(num, 0, 0, 0.125, D.num === D.top ? D.num : D.num, { stroke: contrast(D.num, '#101114', '#f2f0ea'), sw: 12, skew: 0, max: 0.17 }); c.restore();
-    c.save(); c.translate(at(1.28), 0); c.rotate(Math.PI / 2); p.text(team.sponsor, 0, 0, 0.05, contrast(D.sw[0], wht, dark), { skew: 0, max: 0.26 }); c.restore(); });
+    c.save(); c.translate(at(2.38), 0); c.rotate(Math.PI / 2); c.scale(1, 1 / 1); p.text(num, 0, 0, D.noseNum ? 0.1 : 0.125, D.noseNum || D.num, { stroke: D.noseNum ? undefined : contrast(D.num, '#101114', '#f2f0ea'), sw: 12, skew: 0, max: 0.17 }); c.restore();
+    c.save(); c.translate(at(1.28), 0); c.rotate(Math.PI / 2); p.text(team.sponsor, 0, 0, 0.05, D.capInk || contrast(D.sw[0], wht, dark), { skew: 0, max: 0.26 }); c.restore(); });
   /* front wing: carbon mainplane, painted flaps */
   p.box(REG.fw, (c) => { c.fillStyle = K; c.fillRect(0, 0, 2, 1); for (let k = 1; k < 4; k++) { const y = k * 0.235; c.fillStyle = k === 3 ? D.wing2 : k === 2 ? D.wing : K; c.fillRect(0, y, 2, 0.115); if (k === 1) { c.fillStyle = D.sw[2]; c.fillRect(0, y + 0.006, 2, 0.007); } }
     for (const a of [-1, 1]) { p.text(team.sponsor, 1 + a * 0.6, 2 * 0.235 + 0.055, 0.058, contrast(D.wing === K ? '#111111' : D.wing, wht, dark), { max: 0.46 }); p.text(SP[0], 1 + a * 0.58, 3 * 0.235 + 0.055, 0.045, contrast(D.wing2, wht, dark), { max: 0.36 }); p.text(SP[1], 1 + a * 0.62, 0.052, 0.045, '#9a9da3', { max: 0.38 }); } });
@@ -110,7 +113,7 @@ export function paintLivery(team, driver, size) {
 
 /** Individual helmet art: layout chosen by driver number, palette drifts from the team colours. */
 function helmet(p, team, d, D) {
-  const R = REG.helmet, h = (k) => hash(d.number * 3.7 + k), pal = [D.sw[0], D.sw[1], D.sw[2], '#f3f1ea', '#0f1116'], hue = new THREE.Color().setHSL(h(1), 0.75, 0.48), own = '#' + hue.getHexString(), base = h(2) > 0.5 ? '#f1efe8' : h(3) > 0.4 ? D.sw[0] : '#11131a', st = d.number % 4, y = (lat) => (Math.PI / 2 - lat) / 2.75 * 0.78;
+  const R = REG.helmet, h = (k) => hash(d.number * 3.7 + k), pal = [D.sw[0], D.sw[1], D.sw[2], '#f3f1ea', '#0f1116'], own = h(1) > 0.5 ? D.sw[2] : D.sw[1], base = h(2) > 0.5 ? '#f1efe8' : h(3) > 0.4 ? D.sw[0] : '#11131a', st = d.number % 4, y = (lat) => (Math.PI / 2 - lat) / 2.75 * 0.78;
   p.box(R, (c, r) => { c.fillStyle = base; c.fillRect(0, 0, r.w, r.h); const A = contrast(base, own, D.sw[1]), Q = contrast(base, D.sw[2], '#f3f1ea');
     if (st === 0) { for (let k = 0; k < 5; k++) p.band(0, r.w, (X) => 0.10 + k * 0.05 + 0.03 * Math.cos(X / r.w * 12.566), (X) => 0.128 + k * 0.05 + 0.03 * Math.cos(X / r.w * 12.566), k & 1 ? Q : A); }
     if (st === 1) { for (let k = -3; k <= 3; k++) { const m = r.w / 2 + k * 0.2; p.poly([[m - 0.05, 0], [m + 0.05, 0], [m + k * 0.09 + 0.02, 0.5], [m + k * 0.09 - 0.02, 0.5]], k & 1 ? A : Q); } c.fillStyle = A; c.fillRect(0, 0.56, r.w, 0.05); }
