@@ -22,6 +22,12 @@ export function createCar({ id, driver, team, track, assists }) {
     wheels: WX.map((x, i) => ({ x, y: P.R, z: WZ[i], spin: 0, spinVel: 0, steer: 0, slip: 0, slipRatio: 0, slipAngle: 0, load: 1, surface: 'asphalt', contact: true, compression: 0, temp: 90, wear: 0, locked: false,
       sf: { y: 0, nx: 0, ny: 1, nz: 0, type: 'asphalt', i: 0, s: 0, lateral: 0 }, gx: 0, gz: 0, pen: 0, fz: 2000, fy: 0, fx: 0, mu: 1.7 })),
     body: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, ax: 0, ay: 0, az: 0 },
+    /** What the driver would feel, refreshed every step; the source for phone and pad haptics. Levels are 0..1. Counters only grow, so a reader at any
+     *  rate compares them with the last value it saw and misses nothing.
+     *  lockup, wheelspin: worst wheel past its grip peak. abs, tc: the aid is cutting in. brakeG, accelG, cornerG: g, never negative.
+     *  kerb, offRoad: per wheel [FL, FR, RL, RR], 1 while that wheel is touching a kerb / grass, gravel or run-off. rough: 0..1 vertical shake, scrape: 0..1 rubbing a wall.
+     *  shifts: gear changes so far, shiftDir: +1 up, -1 down. hits: impacts so far; of the latest: hitStrength 0..1, hitSpeed m/s, hitKind 'wall'|'car', hitSide -1 left..+1 right, hitFront -1 rear..+1 nose. */
+    feel: { lockup: 0, wheelspin: 0, abs: 0, tc: 0, brakeG: 0, accelG: 0, cornerG: 0, kerb: [0, 0, 0, 0], offRoad: [0, 0, 0, 0], rough: 0, scrape: 0, shifts: 0, shiftDir: 0, hits: 0, hitStrength: 0, hitSpeed: 0, hitKind: '', hitSide: 0, hitFront: 0, hitT: -9, ay0: 1 },
     track, prevUp: false, prevDown: false, prevDrs: false, shiftT: 0, shiftWait: 0, revT: 0, stuckT: 0, flipT: 0, delta: 0, clutch: 0, tcCut: 1, betaF: 0, betaR: 0, needReset: false, resetT: 0, resetWait: 0, resetCool: 0, stuck: false, tryT: 0, safeS: undefined,
   };
   const b = car.body, pp = new THREE.Vector3(), pq = new THREE.Quaternion();
@@ -127,7 +133,7 @@ function driverInputs(car, dt) {
   car.prevUp = up; car.prevDown = down;
   if (grid) { car.hold = true; car.revs = clamp(c.revs || 0, 0, 1); } else if (car.hold) { car.hold = false; car.clutch = 0; car.launchQ = ai ? 1 : car.revs < 0.05 ? 0.8 : 1 - 0.55 * Math.min(1, Math.abs(car.revs - 0.7) * 1.3) ** 1.5; }
 }
-function shift(car, d) { car.gear += d; car.shiftT = d > 0 ? P.shiftTime : P.downTime; car.shiftWait = d > 0 ? 0.16 : 0.11; car.shiftDir = d; }
+function shift(car, d) { car.gear += d; car.shiftT = d > 0 ? P.shiftTime : P.downTime; car.shiftWait = d > 0 ? 0.16 : 0.11; car.shiftDir = d; car.feel.shifts++; car.feel.shiftDir = d; }
 
 function aeroFactors(car, cars, L) {
   let tow = 0, dirty = 0;
@@ -271,6 +277,10 @@ function stepCar(car, dt, track) {
   const Lx = m11 * m22 - m12 * m21, Ly = m21 * m02 - m22 * m01, Lz = m01 * m12 - m02 * m11; // left = up x forward
   car.gLong += ((ax * m02 + (ay - G) * m12 + az * m22) / G - car.gLong) * kf; car.gLat += (-(ax * Lx + (ay - G) * Ly + az * Lz) / G - car.gLat) * kf; car.gVert += ((ax * m01 + ay * m11 + az * m21) / G - car.gVert) * kf;
   car.speed = Math.hypot(b.vx, b.vy, b.vz); car.forwardSpeed = b.vx * m02 + b.vy * m12 + b.vz * m22; car.tcActive = tcOn; car.absActive = absOn; car.up = m11;
+  // ---- what the driver feels
+  const F = car.feel; let lk = 0, sp = 0; for (let i = 0; i < 4; i++) { const w = W[i], t = w.contact; if (t && car.speed > 3) lk = Math.max(lk, clamp((-w.slipRatio - P.kPk * 1.3) * 2.5, 0, 1)); if (t && i > 1) sp = Math.max(sp, clamp((w.slipRatio - P.kPk * 1.3) * 2, 0, 1)); F.kerb[i] = t && w.surface === 'kerb' ? 1 : 0; F.offRoad[i] = t && (w.surface === 'grass' || w.surface === 'gravel' || w.surface === 'runoff') ? 1 : 0; }
+  F.lockup = lk; F.wheelspin = sp; F.abs = absOn ? 1 : 0; F.tc = tcOn ? 1 : 0; F.brakeG = Math.max(0, -car.gLong); F.accelG = Math.max(0, car.gLong); F.cornerG = Math.abs(car.gLat);
+  F.rough += (clamp(Math.abs(ay / G - F.ay0) * 0.35, 0, 1) - F.rough) * Math.min(1, dt * 14); F.ay0 += (ay / G - F.ay0) * Math.min(1, dt * 6); F.scrape = Math.max(0, F.scrape - dt * 6);
   // ---- energy, tyres, brakes
   let slid = 0, tsum = 0, wsum = 0;
   for (let i = 0; i < 4; i++) {

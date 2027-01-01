@@ -105,7 +105,7 @@ export function createDriverAI({ car, track, driver, difficulty = 0.8, seed = (M
           const oi = o.trackIndex, dRace = o.lateral - L.race.lateral[oi], blend = clamp((Math.abs(dRace) - 0.5) / 2.5, 0, 1), side = (dRace < 0 ? L.left : L.right).speed, me = (i + Math.round(v * 0.08 / half)) % N; // a car off the racing line will be slower at the apex
           const his = L.race.speed[oi] + Math.min(0, side[oi] - L.race.speed[oi]) * blend, mine = L.race.speed[me] + Math.min(0, side[me] - L.race.speed[me]) * blend;
           const ratio = o.speed / his, tau = (gap - 0.5) / Math.max(8, v), normal = ratio > 0.8 && !cool && tau > 0.11 ? mine * Math.min(1.0, ratio) * (1 + clamp((tau - (o.isPlayer ? 0.24 : lap1 ? 0.24 : 0.17)) * 0.9, -0.3, 0.08)) : 0;
-          const reach = Math.sqrt(os * os + 2 * (9 + 0.21 * v) * (turn < v * 0.6 ? 0.82 : 1) * Math.max(0, gap - (ai.target === o ? 0.2 : 0.5))); // whatever else, never a speed that full braking could not undo
+          const reach = Math.sqrt(os * os + 2 * (10.5 + 0.22 * v) * (turn < v * 0.6 ? 0.9 : 1) * Math.max(0, gap - (ai.target === o ? 0.2 : 0.5))); // whatever else, never a speed that full braking could not undo
           ai.vCap = Math.min(ai.vCap, Math.max(brakeSafe, Math.min(reach, Math.max(chase, normal))));
         }
         if (d < dA && (ol < 3.2 || dOther < 3)) { dA = d; ahead = o; }

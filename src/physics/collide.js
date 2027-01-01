@@ -3,7 +3,11 @@ import { P } from './params.js';
 const IM = 1 / P.mass, HW = P.halfW, HL = P.halfL;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 let uid = 0;
-export function addImpact(car, x, y, z, nx, ny, nz, strength, kind, other = null) {
+export function addImpact(car, x, y, z, nx, ny, nz, strength, kind, other = null, speed = 0) {
+  const F = car.feel; if (kind === 'scrape') F.scrape = Math.max(F.scrape, Math.min(1, strength * 2.2));
+  else if (kind === 'wall' || kind === 'car') { // one blow is felt once, however many steps it takes to play out
+    const fresh = car.clock - F.hitT > 0.15; if (fresh || strength > F.hitStrength * 1.3) { if (fresh) F.hits++; const dx = x - car.pos.x, dz = z - car.pos.z, s = Math.sin(car.yaw), c = Math.cos(car.yaw); F.hitStrength = strength; F.hitSpeed = speed; F.hitKind = kind; F.hitSide = clamp((dz * s - dx * c) / HW, -1, 1); F.hitFront = clamp((dx * s + dz * c) / HL, -1, 1); } F.hitT = car.clock;
+  }
   const L = car.impacts; // merge with a very recent contact of the same kind close by, so scraping is one continuous source
   for (let i = L.length - 1; i >= 0; i--) { const m = L[i]; if (m.kind === kind && car.clock - m.born < 0.03 && (m.x - x) ** 2 + (m.z - z) ** 2 < 4) { if (strength > m.strength) { m.x = x; m.y = y; m.z = z; m.strength = strength; } return m; } }
   if (L.length > 11) L.shift();
@@ -32,8 +36,8 @@ export function wallContacts(car, track, dt) {
     const j0 = -(1 + e) * vn / kn, tx = -nz, tz = nx, vt = vx * tx + vz * tz, rt = cz * tx - cx * tz, kt = IM + rt * rt * IY, jt = clamp(-vt / kt, -0.22 * j0, 0.22 * j0);
     b.vx += (nx * j0 + tx * jt) * IM; b.vz += (nz * j0 + tz * jt) * IM; b.wy += (rn * j0 + rt * jt) * IY;
     const hit = -vn, y = car.pos.y + 0.35, scrape = Math.min(1, Math.abs(vt) / 60) * 0.35;
-    if (hit > 1.2 || Math.abs(vt) > 3) addImpact(car, car.pos.x + rx, y, car.pos.z + rz, nx, 0, nz, clamp(Math.max(hit / 18, scrape), 0.03, 1), hit > 1.6 ? 'wall' : 'scrape');
-    if (hit > 3) { car.damage = Math.min(1, car.damage + (hit - 3) * 0.012); car.lastHit = { time: car.clock, strength: hit, kind: 'wall', other: -1 }; }
+    if (hit > 1.2 || Math.abs(vt) > 3) addImpact(car, car.pos.x + rx, y, car.pos.z + rz, nx, 0, nz, clamp(Math.max(hit / 18, scrape), 0.03, 1), hit > 1.6 ? 'wall' : 'scrape', null, hit);
+    if (hit > 3) { car.damage = Math.min(1, car.damage + (hit - 3) * 0.007); car.lastHit = { time: car.clock, strength: hit, kind: 'wall', other: -1 }; }
     // the barrier drags along the car for as long as it touches, but lets go at walking pace so it can always be driven away from
     if (Math.abs(vt) > 3) { const d = Math.min(0.9, 5 * clamp((Math.abs(vt) - 3) / 7, 0, 1) * dt / Math.abs(vt)) * vt; b.vx -= tx * d; b.vz -= tz * d; }
   }
@@ -76,9 +80,9 @@ export function carContacts(cars) {
       const hit = -vn;
       if (hit > 0.35) {
         const s = clamp(hit / 14, 0.04, 1), y = (a.pos.y + b.pos.y) / 2 + 0.35;
-        addImpact(a, px, y, pz, -nx, 0, -nz, s, 'car', b); addImpact(b, px, y, pz, nx, 0, nz, s, 'car', a);
+        addImpact(a, px, y, pz, -nx, 0, -nz, s, 'car', b, hit); addImpact(b, px, y, pz, nx, 0, nz, s, 'car', a, hit);
         if (hit > 1) { a.lastHit = { time: a.clock, strength: hit, kind: 'car', other: b.id }; b.lastHit = { time: b.clock, strength: hit, kind: 'car', other: a.id }; }
-        if (hit > 2) { a.damage = Math.min(1, a.damage + (hit - 2) * 0.012); b.damage = Math.min(1, b.damage + (hit - 2) * 0.012); }
+        if (hit > 2) { a.damage = Math.min(1, a.damage + (hit - 2) * 0.007); b.damage = Math.min(1, b.damage + (hit - 2) * 0.007); }
       }
     }
   }
