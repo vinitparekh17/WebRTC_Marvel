@@ -32,6 +32,15 @@ PC renders the game. Phones are optional gamepads (WebRTC data channel, WebSocke
 
 Shared visual look: late golden afternoon on a warm coast, sun low in the south-west over the sea (direction ≈ (−0.62, 0.42, 0.66)), physically plausible, no cartoon colour. Tone mapping belongs to render/ (materials stay physically based: asphalt albedo 0.04 to 0.09, grass 0.05 to 0.12, white paint ≤ 0.75).
 
+## Display modes (src/core/display.js, main.js)
+- `session.display`: `'shared'` (phones are controllers, everybody watches the PC) or `'individual'` (each phone also shows its own player's camera). `session.players[i].streaming`: per-player Streaming View, switch live with `game.setStreaming(i, on)`.
+- `game.views` = PC panes `{kind:'pane'|'broadcast', player, car, camera, rig, rect, index}`; `game.streams` = phone pictures `{kind:'stream', player, ...}`; `game.allViews` = both. `game.viewOf(player)` is the view that player looks at. Arrays are replaced when the layout changes, so never cache them.
+- Individual: one pane per player with streaming OFF, plus one broadcast pane if anyone is ON. A player with no live phone picture always keeps a pane.
+- input: `hasPicture(inputId)` (phone connected over WebRTC and ready for video), `viewsChanged(game)`. ui: `viewsChanged(game)` rebuilds HUDs.
+- render: `gfx.renderStreams(scene, streams, dt, game)` runs BEFORE `gfx.render` in the same task. For each due stream it draws the view and copies it to `view.canvas` (a plain 2D canvas created by render, size from `view.size = [w, h]`, which net sets from the phone's screen), then calls `view.onFrame?.()`. Phones are refreshed in turn to spread the cost.
+- net: `view.canvas.captureStream()` goes to the phone as a WebRTC video track on the existing peer connection.
+- render/director.js: `createDirector({view, track, scene}) -> {update(dt, game), shot}` chooses car and shot for the broadcast pane; `view.shot = {kind, car, rival, reason, since}` feeds the broadcast graphics.
+
 ## Budgets (high, 1080p, mid-range GPU, single view)
 Total ≤ 450 draw calls and ≤ 2.5 M triangles. Track 90 calls/600 k, world 90/900 k, each car 18 calls/60 k near with LODs, fx 12 calls. Use InstancedMesh/merged geometry. No per-frame allocation in hot paths.
 

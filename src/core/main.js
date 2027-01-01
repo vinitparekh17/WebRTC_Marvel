@@ -13,6 +13,7 @@ import { createFx } from '../fx/index.js';
 import { createAudio } from '../audio/index.js';
 import { createUI } from '../ui/index.js';
 import { createInput } from '../net/input.js';
+import { planDisplay, planKey, paneRect } from './display.js';
 
 const qs = new URLSearchParams(location.search);
 const quality = QUALITY[qs.get('quality')] || QUALITY[localStorage.getItem('hgp.quality')] || QUALITY.high;
@@ -28,7 +29,7 @@ const tick = (label, p) => (ui.loading(label, p), new Promise((r) => setTimeout(
 
 const game = {
   state: 'loading', // loading | menu | race | results
-  paused: false, time: 0, session: null, cars: [], race: null, views: [], timeScale: 1, ctx, input, audio, ui, gfx, scene, track,
+  paused: false, time: 0, session: null, cars: [], race: null, views: [], streams: [], allViews: [], timeScale: 1, ctx, input, audio, ui, gfx, scene, track,
 };
 window.__game = game;
 let world, trackVis, fx;
@@ -58,13 +59,27 @@ game.start = (session) => {
   });
   game.race = createRace({ cars: game.cars, track, laps: s.laps, session: s });
   const players = game.cars.filter((c) => c.isPlayer).sort((a, b) => a.playerIndex - b.playerIndex);
-  game.views = players.map((car, i) => {
-    const n = players.length, view = { index: i, car, camera: new THREE.PerspectiveCamera(60, 1, 0.08, 9000), rect: n === 1 ? [0, 0, 1, 1] : [0, i * 0.5, 1, 0.5] }; // rect = x,y(top-down),w,h in 0..1
-    view.rig = createCameraRig({ view, track, cars: game.cars, scene }); return view;
-  });
+  game.players = players; displayKey = ''; viewPool.clear(); game.relayout();
   fx?.reset(game.cars); audio.raceStart(game); game.state = 'race'; game.paused = false; ui.show('race', game);
 };
-game.clear = () => { for (const c of game.cars) { scene.remove(c.visual.group); c.visual.dispose?.(); } game.cars = []; game.race = null; game.views = []; audio.raceStop?.(); };
+// Views are pooled per race so a rig keeps its camera mode and smoothing when the layout changes. See display.js.
+const viewPool = new Map(); let displayKey = '';
+const poolView = (key, make) => { let v = viewPool.get(key); if (!v) { v = { camera: new THREE.PerspectiveCamera(60, 1, 0.08, 9000), rect: [0, 0, 1, 1], ...make() }; v.rig = createCameraRig({ view: v, track, cars: game.cars, scene }); viewPool.set(key, v); } return v; };
+/** Recomputes panes and phone streams. Called every frame; only acts when the plan changes. */
+game.relayout = () => {
+  const s = game.session, info = game.players.map((c, i) => ({ index: i, streaming: !!s.players[i].streaming, picture: !!input.hasPicture?.(c.inputId ?? i) })), plan = planDisplay(s.display, info), key = planKey(plan);
+  if (key === displayKey) return; displayKey = key; const playerView = (i, kind) => poolView(`${kind}${i}`, () => ({ index: i, kind, player: i, car: game.players[i] }));
+  game.views = plan.panes.map((p, i) => { const v = p.kind === 'broadcast' ? poolView('broadcast', () => ({ index: 0, kind: 'broadcast', player: -1, car: game.race.order[0] })) : playerView(p.player, 'pane'); v.rect = paneRect(i, plan.panes.length); return v; });
+  game.streams = plan.streams.map((i) => playerView(i, 'stream')); game.allViews = [...game.views, ...game.streams];
+  for (const v of game.views) if (v.kind === 'broadcast') v.rig.setMode('tv');
+  ui.viewsChanged?.(game); input.viewsChanged?.(game);
+};
+/** The view a player is looking at: the phone picture if there is one, else the PC pane. Camera and look-back buttons act on this. */
+game.viewOf = (player) => game.streams.find((v) => v.player === player) || game.views.find((v) => v.player === player) || null;
+/** Per-player Streaming View switch. Takes effect at once; only matters when session.display is 'individual'. */
+game.setStreaming = (player, on) => { const p = game.session?.players[player]; if (p) { p.streaming = !!on; game.relayout(); } };
+game.setDisplay = (display) => { if (game.session) { game.session.display = display; game.relayout(); } };
+game.clear = () => { for (const c of game.cars) { scene.remove(c.visual.group); c.visual.dispose?.(); } game.cars = []; game.race = null; game.views = []; game.streams = []; game.allViews = []; viewPool.clear(); audio.raceStop?.(); };
 game.toMenu = () => { game.clear(); attract(); game.state = 'menu'; ui.show('menu', game); };
 game.setPaused = (p) => { game.paused = p; ui.setPaused?.(p); audio.setPaused?.(p); };
 function attract() { // living menu background: an all-AI race filmed by TV cameras
@@ -90,11 +105,11 @@ function simulate(dt) {
   for (const c of game.cars) c.interpolate(acc / FIXED_DT); // fills c.renderPos / c.renderQuat
 }
 function present(dt, draw = true) {
-  game.time += dt;
+  game.time += dt; if (game.race) game.relayout();
   for (const c of game.cars) { c.visual.group.position.copy(c.renderPos); c.visual.group.quaternion.copy(c.renderQuat); c.visual.update(c, dt, game); }
-  for (const v of game.views) v.override ? v.override(v.camera) : v.rig.update(dt, game);
-  world.update(dt, game.time, game.views); trackVis.update(dt, game); fx.update(dt, game); audio.update(dt, game); ui.update(dt, game);
-  if (draw) gfx.render(scene, game.views, dt, game);
+  for (const v of game.allViews) v.override ? v.override(v.camera) : v.rig.update(dt, game);
+  world.update(dt, game.time, game.allViews); trackVis.update(dt, game); fx.update(dt, game); audio.update(dt, game); ui.update(dt, game);
+  if (draw) { if (game.streams.length) gfx.renderStreams?.(scene, game.streams, dt, game); gfx.render(scene, game.views, dt, game); }
 }
 let last = 0, manual = qs.has('manual');
 function frame(now) {
