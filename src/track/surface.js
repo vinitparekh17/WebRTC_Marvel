@@ -1,0 +1,168 @@
+// Everything flat between the walls: road, kerbs, painted run-off, verge, gravel, decals. The strips share exact edges, so there is
+// no overlap and nothing to z-fight; all paint is evaluated analytically per pixel and box-filtered, so it never shimmers.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { rng, clamp, lerp } from '../core/noise.js';
+import { createPaint } from './signs.js';
+
+export const TEAL = '#0b6b74', IVORY = '#e9e4d6', VERMILION = '#c0301c';
+
+/** MeshStandardMaterial whose surface comes from `body`, which writes: vec3 sCol; float sRough, sMetal; vec3 sN (world); optional sEmit. */
+export function surfaceMaterial(key, uniforms, { vPars = '', vMain = '', fPars = '', body = '', params = {} }) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...params });
+  m.name = key; m.customProgramCacheKey = () => `track:${key}`; m.userData.uniforms = uniforms;
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp; varying vec3 vWn;\n${vPars}`).replace('#include <begin_vertex>', `#include <begin_vertex>\nvec3 wNrm = objectNormal;\n${vMain}\n#ifdef USE_INSTANCING\nvWp = (instanceMatrix*vec4(transformed,1.0)).xyz; vWn = mat3(instanceMatrix)*wNrm;\n#else\nvWp = transformed; vWn = wNrm;\n#endif`); // all track meshes live in world space
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp; varying vec3 vWn;\n${LIB}\n${fPars}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\nvec3 sCol = diffuseColor.rgb, sEmit = vec3(0.0); float sRough = 0.9, sMetal = 0.0; vec3 sN = normalize(vWn);\n${body}\ndiffuseColor.rgb = max(sCol, vec3(0.0));`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(sRough, 0.04, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = sMetal;')
+      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(sN, 0.0)).xyz);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = sEmit;');
+  };
+  return m;
+}
+const LIB = /* glsl */`
+float boxf(float x, float a, float b, float w){ return max(0.0, min(x+w*0.5,b)-max(x-w*0.5,a))/w; }
+float sqw(float x, float w){ w = max(w,1e-4); return 2.0*(abs(fract((x-0.5*w)*0.5)-0.5)-abs(fract((x+0.5*w)*0.5)-0.5))/w; }
+float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
+// two differently rotated copies of a tile, joined by height along a noise frontier: no visible repeat
+void stoch(sampler2D M, sampler2D Nm, vec2 p, vec2 dx, vec2 dy, float tile, float sel, out vec4 c, out vec4 n){
+  float k = 1.0/tile; mat2 R = mat2(0.7986,0.6018,-0.6018,0.7986)*0.87; vec2 q = R*p;
+  vec4 a = textureGrad(M,p*k,dx*k,dy*k), b = textureGrad(M,q*k+0.37,R*dx*k,R*dy*k); float w = smoothstep(0.36,0.64, sel + (b.a-a.a)*0.35);
+  vec4 na = textureGrad(Nm,p*k,dx*k,dy*k), nb = textureGrad(Nm,q*k+0.37,R*dx*k,R*dy*k); nb.xy = (nb.xy-0.5)*(R/0.87)+0.5; // transpose(R)*n written as n*R
+  c = mix(a,b,w); c.rgb *= c.rgb; n = mix(na,nb,w); n.xy = (n.xy-0.5)*4.0; }
+`;
+const ASPHALT = /* glsl */`
+uniform sampler2D tAsM, tAsN, tNoise;
+void asphalt(vec2 p, vec2 dx, vec2 dy, vec4 nz, vec4 nf, out vec3 c, out vec2 g, out float r){ vec4 m, n; stoch(tAsM,tAsN,p,dx,dy,1.6,nz.y*0.5+nf.x*0.5,m,n); float mc = texture2D(tNoise,p*0.31+0.13).z; c = m.rgb*(0.70+0.60*nz.x)*(0.82+0.36*nf.y)*(0.86+0.28*mc)*n.b; g = n.xy*0.85; r = n.a; }
+`;
+
+export function createSurface(ctx, line, tex) {
+  const { scene, track: t, quality } = ctx, N = t.N, L = t.length, CH = 11, sAt = (i) => (i / N) * L;
+  const U = { tAsM: { value: tex.asphalt.map }, tAsN: { value: tex.asphalt.nrm }, tNoise: { value: tex.noise }, tGrM: { value: tex.grass.map }, tGrN: { value: tex.grass.nrm }, tGvM: { value: tex.gravel.map }, tGvN: { value: tex.gravel.nrm }, tCoM: { value: tex.concrete.map }, tCoN: { value: tex.concrete.nrm }, uL: { value: L } };
+  const main = (i) => (t.z[i] > 312 && Math.abs(t.x[i]) < 420 ? 1 : 0);
+  // strip mesher: lats(i) -> lateral offsets, attr(i, lat, j) -> [vec4 A, vec4 B]
+  const strip = (lats, attr, mat, name, skip = null, drop = null, into = null) => {
+    for (let c = 0; c < CH; c++) {
+      const i0 = Math.round((c * N) / CH), i1 = Math.round(((c + 1) * N) / CH), P = [], Q = [], A = [], B = [], ix = []; let m = 0;
+      for (let i = i0; i <= i1; i++) {
+        const k = i % N, s = sAt(k), l = lats(k); m = l.length;
+        l.forEach((lat, j) => {
+          const e = 0.03, y = t.profile(s, lat), h = Math.hypot(t.tx[k], t.tz[k]); let sl = (t.profile(s, lat + e) - t.profile(s, lat - e)) / (2 * e); const sg = t.ty[k] / h;
+          let nx = -sl * t.rx[k] - sg * t.tx[k] / h, nz = -sl * t.rz[k] - sg * t.tz[k] / h; const q = Math.hypot(nx, 1, nz); P.push(t.x[k] + t.rx[k] * lat, y - (drop ? drop(j, m) : 0), t.z[k] + t.rz[k] * lat); Q.push(nx / q, 1 / q, nz / q);
+          const [a, b] = attr(k, lat, j, i === N ? L : s); A.push(...a); B.push(...b);
+        });
+      }
+      for (let i = 0; i < i1 - i0; i++) { if (skip && skip((i0 + i) % N)) continue; for (let j = 0; j < m - 1; j++) { const a = i * m + j, b = a + m; ix.push(a, b, a + 1, a + 1, b, b + 1); } }
+      if (!ix.length) continue;
+      // wind so that the faces look up
+      let up = 0; for (let q = 0; q < ix.length; q += 3) { const a = ix[q] * 3, b = ix[q + 1] * 3, d = ix[q + 2] * 3; up += (P[b + 2] - P[a + 2]) * (P[d] - P[a]) - (P[b] - P[a]) * (P[d + 2] - P[a + 2]); }
+      if (up < 0) for (let q = 0; q < ix.length; q += 3) { const w = ix[q + 1]; ix[q + 1] = ix[q + 2]; ix[q + 2] = w; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Q, 3)); g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 4)); g.setAttribute('aB', new THREE.Float32BufferAttribute(B, 4)); g.setIndex(ix); if (into) { (into[c] ||= []).push(g); continue; } addMesh(g, mat, name);
+    }
+  };
+  const addMesh = (g, mat, name) => { g.computeBoundingSphere(); const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = `track-${name}`; mesh.userData.noReflect = name === 'kerb'; scene.add(mesh); };
+  const flush = (into, mat, name) => into.forEach((l) => l && addMesh(l.length > 1 ? mergeGeometries(l) : l[0], mat, name));
+  const common = { vPars: 'attribute vec4 aA; attribute vec4 aB; varying vec4 vA; varying vec4 vB;', vMain: 'vA = aA; vB = aB;' };
+  const PRE = /* glsl */`vec2 p = vWp.xz, dx = dFdx(p), dy = dFdy(p); vec4 nz = texture2D(tNoise, p*0.0113), nf = texture2D(tNoise, p*0.083+0.31); `;
+
+  /* ---- road ---- */
+  const road = surfaceMaterial('road', U, { ...common, fPars: `varying vec4 vA; varying vec4 vB; ${ASPHALT} uniform float uL;`, body: /* glsl */`{ ${PRE}
+    float s = vA.x, lat = vA.y, hw = vA.z, off = vB.x, brk = vB.y, crn = vB.z; float fl = fwidth(lat)+1e-4, fs = fwidth(s)+1e-4; float al = abs(lat);
+    vec3 c; vec2 g; float r; asphalt(p,dx,dy,nz,nf,c,g,r);
+    // three paver lanes of slightly different mix, with sealed seams that wander a little
+    float wob = (nf.x-0.5)*0.05, sm = hw*0.34, lane = lat < -sm ? 0.0 : lat < sm ? 1.0 : 2.0, bay = floor(s/173.0); c *= 1.10*(0.90+0.20*h11(lane+bay*3.0));
+    float seam = boxf(lat+wob,-sm-0.022,-sm+0.022,fl)+boxf(lat+wob,sm-0.022,sm+0.022,fl); float ds0 = abs(fract(s/173.0+0.5)-0.5)*173.0; seam += boxf(ds0+wob,-0.02,0.025,fs);
+    float seamW = seam*(0.45+0.55*step(0.42,nf.z)); c = mix(c, vec3(0.016), clamp(seamW,0.0,1.0)*0.75); r = mix(r, 0.80, clamp(seamW,0.0,1.0)*0.6);
+    // patch repairs: one candidate per 46 m cell
+    float pc = floor(s/46.0), pr = h11(pc+3.7); if(pr > 0.52){ float a0 = 6.0+16.0*h11(pc+9.1), a1 = a0+3.0+16.0*h11(pc+1.3), b0 = mix(-hw+0.5,hw-4.2,h11(pc+5.5)), b1 = b0+1.7+2.2*h11(pc+7.7), u = s-pc*46.0; float inn = boxf(u,a0,a1,fs)*boxf(lat,b0,b1,fl), outl = boxf(u,a0-0.05,a1+0.05,fs)*boxf(lat,b0-0.05,b1+0.05,fl)-inn; c *= mix(1.0, pr>0.8 ? 1.22 : 0.70, inn); c = mix(c, vec3(0.015), clamp(outl,0.0,1.0)*0.8); }
+    // hairline cracks away from the line
+    vec4 ck = texture2D(tNoise, p*0.021+0.7); float crack = smoothstep(0.0018+fl*0.02,0.0,abs(ck.x-0.5))*smoothstep(0.58,0.68,nz.w)*(1.0-smoothstep(0.02,0.06,fl)); c *= 1.0-0.55*crack;
+    // off-line dust and marbles, then rubber laid along the line in two overlapping wheel paths
+    float d = lat-off, ad = abs(d); float dust = smoothstep(2.2,4.6,ad)*(0.35+0.65*crn); c = mix(c, c*1.12+vec3(0.014,0.011,0.007), dust*(0.4+0.6*nf.x)); 
+    float mar = smoothstep(0.66,0.74,texture2D(tNoise,p*1.7).z)*dust*crn*smoothstep(0.09,0.02,fl); c = mix(c, vec3(0.012), mar*0.7);
+    float st = texture2D(tNoise, vec2(lat*0.115, s*0.0021)).y, st2 = texture2D(tNoise, vec2(lat*0.43+0.2, s*0.0063)).x, st3 = texture2D(tNoise, vec2(0.6+lat*0.031, s*0.0119)).x;
+    float wide = 1.25+0.5*crn; float rub = exp(-d*d/(wide*wide*1.7))*(0.36+0.34*crn+0.34*brk) + (exp(-pow((ad-0.79)/0.30,2.0)))*(0.14+0.28*brk+0.10*crn); rub += exp(-d*d/11.0)*0.12; rub *= 1.42; rub *= 0.40+0.95*st; rub *= 0.62+0.76*st2; rub *= 0.72+0.56*st3; rub += 0.16*smoothstep(0.52,0.70,st2*0.6+st*0.4)*smoothstep(5.5,1.0,ad);
+    // launch rubber behind the start line
+    float sl = s > uL*0.5 ? s-uL : s; if(sl > -110.0 && sl < 40.0){ float ab = abs(al-3.2), w2 = exp(-pow((abs(ab)-0.78)/0.24,2.0)); float q = fract((-10.0-sl)/16.0 + (lat>0.0?0.5:0.0)); rub += w2*smoothstep(0.05,0.35,q)*(0.55+0.45*st2)*0.40*smoothstep(-108.0,-98.0,sl)*smoothstep(10.0,-20.0,sl); }
+    rub = clamp(rub,0.0,0.92); vec3 rc = vec3(0.0125,0.0123,0.0122); c = mix(c, rc+c*0.10, rub); r = mix(r, 0.77-0.10*nf.y, rub*0.8); g *= 1.0-0.55*rub;
+    // paint
+    float worn = smoothstep(0.30,0.62,nf.y+0.35*(nf.z-0.5)+0.12); float paint = boxf(al,hw-0.27,hw-0.12,fl);
+    if(sl > -170.0 && sl < 6.0){ float q = -10.0-sl; float ki = floor(q/8.0+0.5); // nearest slot by distance behind the line
+      for(int j=-1;j<=1;j++){ float k = ki+float(j); if(k<0.0||k>19.0) continue; float lc = mod(k,2.0)>0.5 ? 3.2 : -3.2, u = q-k*8.0, x = abs(lat-lc); /* u<0 is ahead of the car origin */
+        paint += boxf(u,-3.42,-3.27,fs)*boxf(x,-1.0,1.42,fl) + boxf(u,-3.42,-2.0,fs)*boxf(x,1.27,1.42,fl); paint += boxf(u,-3.95,-3.85,fs)*boxf(lat-lc,-0.45,0.45,fl)*0.0; }
+      vec2 cw = vec2(fs,fl)/0.5, cp = vec2(sl,lat)/0.5; float chk = 0.5-0.5*sqw(cp.x,cw.x)*sqw(cp.y,cw.y); float zone = boxf(sl,-0.5,0.5,fs)*boxf(al,-1.0,hw-0.27,fl); c = mix(c, vec3(0.018), zone*0.9*worn); paint = max(paint*(1.0-zone), zone*chk); }
+    paint = clamp(paint,0.0,1.0); vec3 pc3 = vec3(0.66,0.655,0.63)*(0.86+0.2*nf.x); pc3 = mix(pc3, vec3(0.05), rub*0.62); float pk = paint*mix(0.70,1.0,worn); c = mix(c, pc3, pk); r = mix(r, 0.52, pk); g *= 1.0-0.5*pk;
+    sCol = c; sRough = r; sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+  const RL = 6; /* flat facets each side of the crown */ strip((i) => { const h = t.half[i]; return Array.from({ length: RL + 1 }, (_, j) => lerp(-h, h, j / RL)); }, (i, lat, j, s) => [[s, lat, t.half[i], 0], [line.off[i], line.brake[i], clamp(Math.abs(t.curv[i]) * 80, 0, 1), 0]], road, 'road');
+
+  /* ---- kerbs ---- */
+  const kerb = surfaceMaterial('kerb', U, { ...common, fPars: `varying vec4 vA; varying vec4 vB; ${ASPHALT} uniform sampler2D tCoM, tCoN; uniform vec3 uKa, uKb;`, body: /* glsl */`{ ${PRE}
+    float s = vA.x, e = vA.y, kw = max(vA.z,0.05), u = e/kw; vec2 tg = vB.xy; float fs = fwidth(s)+1e-4, fe = fwidth(e)+1e-4;
+    vec4 cm, cn; stoch(tCoM,tCoN,p,dx,dy,1.0,nf.x,cm,cn); float w = sqw(s/1.5+0.013, fs/1.5); vec3 col = mix(uKa,uKb,0.5+0.5*w)*(0.78+0.45*cm.r*2.0*0.9);
+    float bx = abs(fract(s/1.5+0.013+0.5)-0.5)*1.5, joint = boxf(bx,-0.012,0.012,fs); // block joints
+    float rf = 1.0-smoothstep(0.03,0.16,fs), ph = fract(s/0.25), prof = smoothstep(0.02,0.16,u)*smoothstep(1.0,0.90,u); float rise = ph<0.72 ? 1.0 : -2.57; vec2 g = cn.xy*0.35; g -= tg*rise*0.17*prof*rf; float groove = smoothstep(0.80,1.0,ph)+smoothstep(0.10,0.0,ph); 
+    float chip = smoothstep(0.60,0.72,nf.y*0.55+texture2D(tNoise,p*0.9).x*0.45+0.10*smoothstep(0.7,0.2,u)+0.05*groove); col = mix(col, vec3(0.19,0.18,0.165)*cm.r*2.2, chip*0.75);
+    float stn = texture2D(tNoise, vec2(e*0.35, s*0.006)).x*0.6+texture2D(tNoise, vec2(e*1.1, s*0.017)).x*0.5; float rub = smoothstep(0.42,0.75,stn)*(0.25+0.75*vB.z)*smoothstep(1.05,0.35,u); col = mix(col, vec3(0.022), rub*0.78);
+    float dirt = clamp(groove*0.34*prof*rf + smoothstep(0.86,1.0,u)*0.7 + joint*0.8 + smoothstep(0.05,0.0,u)*0.6,0.0,1.0); col = mix(col, vec3(0.055,0.045,0.033), dirt*0.72); col *= 0.86+0.28*nz.x;
+    sCol = col*mix(1.0,cn.b,0.6); sRough = mix(0.58,0.86,clamp(chip+dirt+rub*0.4,0.0,1.0)); sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+  Object.assign(U, { uKa: { value: new THREE.Color(VERMILION) }, uKb: { value: new THREE.Color(IVORY).multiplyScalar(0.82) } });
+  const KE = [0, 0.05, 0.14, 0.26, 0.4, 0.55, 0.7, 0.83, 0.93, 1], prox = (i, sd) => clamp(Math.exp(-(t.half[i] - 1 - sd * line.off[i]) / 1.3), 0, 1);
+  const kg = [], vg = [];
+  for (const sd of [-1, 1]) { const K = sd > 0 ? t.kerbR : t.kerbL, kq = (i) => (K[i] > 0.2 ? K[i] : 0);
+    strip((i) => KE.map((u) => sd * (t.half[i] + u * kq(i))), (i, lat, j, s) => [[s, KE[j] * kq(i), kq(i), sd], [t.tx[i], t.tz[i], prox(i, sd), 0]], kerb, 'kerb', (i) => kq(i) === 0 && kq((i + 1) % N) === 0, null, kg);
+  }
+  flush(kg, kerb, 'kerb');
+
+  /* ---- verge, run-off, gravel ---- */
+  const verge = surfaceMaterial('verge', U, { ...common, fPars: `varying vec4 vA; varying vec4 vB; ${ASPHALT} uniform sampler2D tGrM, tGrN, tGvM, tGvN; uniform vec3 uTeal, uKb;`, body: /* glsl */`{ ${PRE}
+    float s = abs(vA.x), e = vA.y, kw = vA.z, room = vA.w, gw = vB.x, run = vB.y, pr = vB.z, side = vB.w; float q = e-kw, wd = room-e; float fe = fwidth(e)+1e-4, fs = fwidth(s)+1e-4; float hasK = step(0.2,kw);
+    vec4 nm = texture2D(tNoise,p*0.45); float rag = (nf.x-0.5)*1.1+(nm.x-0.5)*0.55;
+    // grass
+    vec4 m,n; stoch(tGrM,tGrN,p,dx,dy,1.7,nf.y,m,n); vec3 c = m.rgb; float h = m.a; vec2 g = n.xy*0.27; float r = n.a, ao = mix(0.45,1.0,n.b);
+    float dry = smoothstep(0.42,0.68,nz.x*0.62+nf.w*0.38); c = mix(c, c*vec3(1.55,1.12,0.95)+vec3(0.012,0.007,0.0), dry*0.75); c *= 0.80+0.42*nz.w; float mow = sqw(q/1.7,fe/1.7); c *= 1.0+0.055*mow*(1.0-run);
+    // worn soil where cars drop a wheel, along edges and at the wall foot
+    vec3 soil = mix(vec3(0.085,0.062,0.040),vec3(0.165,0.128,0.088),nf.x)*(0.65+0.7*nm.x); float bare = smoothstep(0.55,-0.25,q-0.35*hasK+rag*0.8-1.5*pr) ; bare = max(bare, smoothstep(0.35,-0.1,wd+rag*0.5)*0.8); bare = max(bare, smoothstep(0.74,0.86,nf.w*0.6+nm.y*0.45)*0.6); bare *= smoothstep(0.75,0.25,h-0.35*(1.0-bare)); c = mix(c,soil,clamp(bare,0.0,1.0)); ao = mix(ao,1.0,bare*0.6);
+    // gravel
+    float gd = min(min(q-4.0, wd-2.0), (gw-1.0)*2.2)+rag*0.28; float gm = smoothstep(-0.10,0.16,gd);
+    if(gd > -1.6 && gw > 0.3){ vec4 gm1,gn1; stoch(tGvM,tGvN,p,dx,dy,1.5,nf.y,gm1,gn1); float rake = texture2D(tNoise,vec2(e*0.11,s*0.004)).y; float dex = dFdx(e), dey = dFdy(e), dt2 = dx.x*dy.y-dx.y*dy.x; vec2 ge = vec2(dex*dy.y-dey*dx.y, dey*dx.x-dex*dy.x)/(abs(dt2) < 1e-9 ? 1e-9 : dt2); float fph = e*13.0+(nm.x-0.5)*2.5+(nf.y-0.5)*3.0, ff = 1.0-smoothstep(0.08,0.24,fe); float fur = sin(fph)*ff*smoothstep(0.35,0.6,nf.w+0.12); vec3 gc = gm1.rgb*(1.0+0.16*fur)*(0.86+0.28*nm.w)*(0.80+0.34*nz.x)*(0.90+0.22*rake)*mix(0.55,1.0,gn1.b); float k = clamp(smoothstep(0.35,0.65,gm+(gm1.a-0.35)*0.6*(1.0-gm)),0.0,1.0); k = max(k, smoothstep(0.42,0.52,gm1.a)*step(texture2D(tNoise,p*1.31).z*0.8+0.28,1.0+gd*0.62)); gn1.xy -= ge*cos(fph)*ff*0.15*smoothstep(0.35,0.6,nf.w+0.12); gn1.xy += (vec2(nm.x,nm.y)-0.5)*0.5; c = mix(c,gc,k); g = mix(g,gn1.xy*0.72,k); r = mix(r,0.88,k); ao = mix(ao,1.0,k); }
+    // painted synthetic strip behind the kerbs
+    float str = hasK*boxf(q+(nm.x-0.5)*0.02,0.03,0.95,fe)*smoothstep(0.2,1.2,kw); 
+    // paved run-off beside the main straight
+    float pav = clamp(max(run, str),0.0,1.0);
+    if(pav > 0.001){ vec3 ac; vec2 ag; float ar; asphalt(p,dx,dy,nz,nf,ac,ag,ar); ac = ac*1.25+0.006; float worn = smoothstep(0.32,0.60,nf.y+0.4*(nm.x-0.5)+0.10); 
+      float pt = max(str, run*(boxf(wd,0.35,1.75,fe))); vec3 tc = uTeal*(0.75+0.5*nf.x); float iv = run*(boxf(wd,1.87,1.97,fe)) + str*0.0; if(run>0.5) { float dg = sqw((s+side*e)/1.4,(fs+fe)/1.4); tc = mix(tc, tc*0.72, 0.5+0.5*dg); }
+      ac = mix(ac, tc, pt*mix(0.55,1.0,worn)); ac = mix(ac, uKb*0.8, iv*mix(0.4,1.0,worn)); ac = mix(ac, vec3(0.03), str*pr*0.6*smoothstep(0.35,0.7,texture2D(tNoise,vec2(e*0.4,s*0.007)).x)); ac = mix(ac, soil, run*0.65*smoothstep(0.34,-0.05,wd+rag*0.25)); 
+      float k = clamp(pav - run*0.0,0.0,1.0); c = mix(c,ac,k); g = mix(g,ag*0.9,k); r = mix(r,mix(ar,0.72,pt),k); ao = mix(ao,1.0,k); }
+    ao *= mix(0.55,1.0,smoothstep(0.0,0.8,wd)); ao *= mix(1.0,mix(0.7,1.0,smoothstep(0.0,0.18,q)),1.0-run);
+    sCol = c*ao; sRough = r; sN = normalize(sN + vec3(g.x,0.0,g.y)); }` });
+  U.uTeal = { value: new THREE.Color(TEAL) };
+  for (const sd of [-1, 1]) { const K = sd > 0 ? t.kerbR : t.kerbL, W = sd > 0 ? t.wallR : t.wallL, G = sd > 0 ? t.gravelR : t.gravelL;
+    const lats = (i) => { const kw = K[i] > 0.2 ? K[i] : 0, h = t.half[i], a = h + kw, b = W[i] + 1, w = [0, 0.06, 0.16, 0.35, 0.65, 1].map((u) => a + (b - a) * u); w.push(b + 0.7); return w.map((x) => sd * x); };
+    strip(lats, (i, lat, j, s) => { const kw = K[i] > 0.2 ? K[i] : 0; return [[s, Math.abs(lat) - t.half[i], kw, W[i] - t.half[i]], [G[i], main(i), prox(i, sd) * clamp(Math.abs(t.curv[i]) * 130, 0, 1), sd]]; }, verge, 'verge', null, (j, m) => (j === m - 1 ? 0.4 : 0), vg);
+  }
+  flush(vg, verge, 'verge');
+
+  /* ---- tyre marks ---- */
+  const R = rng(77), P = [], Nn = [], A = [], B = [], ix = [];
+  const ribbon = (s0, len, lat0, lat1, w, k, sd) => { const n = Math.max(3, Math.ceil(len / 2.5)), base = P.length / 3; for (let i = 0; i <= n; i++) { const u = i / n, s = (((s0 + u * len) % L) + L) % L, lat = lerp(lat0, lat1, u * u * (3 - 2 * u)); for (const x of [-1, 1]) { const q = t.point(s, lat + x * w / 2); P.push(q.x, q.y + 0.004, q.z); Nn.push(0, 1, 0); A.push(u * len, x, k * Math.min(1, u * 5) * Math.min(1, (1 - u) * 3), sd); } if (i < n) { const a = base + i * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } } };
+  for (const c of line.corners) { if (c.brake < 0.35) continue; let i = c.apex, n = 0; while (n < 150 && line.brake[(i - n + N) % N] < 0.25) n++; let e = n; while (e < 170 && line.brake[(i - e + N) % N] > 0.3) e++; const s1 = sAt((i - n + N) % N), span = (e - n) * (L / N);
+    for (let q = 0, m = Math.round(9 + 13 * c.brake); q < m; q++) { const len = 9 + R() * Math.min(60, span * 0.6), s0 = s1 - R() * span * 0.95 - 4, o = line.off[Math.floor((((s0 % L) + L) % L) / L * N)], lat = clamp(o + (R() - 0.5) * 3.4, -t.half[c.apex] + 1.3, t.half[c.apex] - 1.3), dr = (R() - 0.5) * 0.8, k = 0.25 + R() * 0.6, both = R() > 0.35; ribbon(s0, len, lat - 0.8, lat - 0.8 + dr, 0.34, k, R()); if (both) ribbon(s0 + R() * 2, len, lat + 0.8, lat + 0.8 + dr, 0.34, k * (0.6 + 0.4 * R()), R()); } }
+  for (let q = 0; q < 16; q++) { const c = line.corners[Math.floor(R() * line.corners.length)], s0 = t.s[c.i1] - 10 + R() * 20, o = c.outer * (2 + R() * 2.5); ribbon(s0, 25 + R() * 30, o - 0.78, o - 0.78 - c.outer * R(), 0.38, 0.5 * R() + 0.2, R()); ribbon(s0, 25 + R() * 30, o + 0.78, o + 0.78 - c.outer * R(), 0.38, 0.5 * R() + 0.2, R()); }
+  const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); mg.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); mg.setAttribute('aA', new THREE.Float32BufferAttribute(A, 4)); mg.setIndex(ix); mg.computeBoundingSphere();
+  const mark = surfaceMaterial('marks', U, { vPars: 'attribute vec4 aA; varying vec4 vA;', vMain: 'vA = aA;', fPars: 'varying vec4 vA; uniform sampler2D tNoise;', params: { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8, side: THREE.DoubleSide }, body: /* glsl */`
+    float x = vA.y, st = texture2D(tNoise, vec2(x*0.09+vA.w*7.0, vA.x*0.006+vA.w)).y, sk = texture2D(tNoise, vec2(vA.w*3.0, vA.x*0.05+vA.w*5.0)).x, gr = texture2D(tNoise, vWp.xz*2.1).z; float ed = smoothstep(1.0,0.80,abs(x))*(0.65+0.5*smoothstep(0.45,0.8,abs(x)));
+    diffuseColor.a = clamp(1.7*vA.z*ed*smoothstep(0.22,0.62,st)*(0.55+0.8*sk)*(0.7+0.5*gr),0.0,0.85); sCol = vec3(0.011); sRough = 0.80; sN = vec3(0.0,1.0,0.0);` });
+  const mm = new THREE.Mesh(mg, mark); mm.receiveShadow = true; mm.renderOrder = 1; mm.name = 'track-marks'; mm.matrixAutoUpdate = false; scene.add(mm);
+
+  /* ---- painted lettering and grid numbers ---- */
+  { const paint = createPaint(tex.aniso), V = [], T = [], I = [], sd0 = (side, i) => (side > 0 ? t.wallR : t.wallL)[i] - t.half[i];
+    // fwd: read by a driver; otherwise read from the road looking outwards
+    const put = (s0, lat, len, wid, name, fwd, side) => { const [u0, v0, u1, v1] = paint.uv[name], n = Math.max(1, Math.round(len / 1.5)), base = V.length / 3; for (let i = 0; i <= n; i++) for (let j = 0; j <= 2; j++) { const a = i / n, b = j / 2, q = t.point((((s0 + (a - 0.5) * len) % L) + L) % L, lat + (b - 0.5) * wid); V.push(q.x, q.y + 0.005, q.z); if (fwd) T.push(lerp(u0, u1, b), lerp(v0, v1, a)); else { const r = side > 0; T.push(r ? lerp(u1, u0, a) : lerp(u0, u1, a), r ? lerp(v0, v1, b) : lerp(v1, v0, b)); } if (i < n && j < 2) { const k = base + i * 3 + j; I.push(k, k + 1, k + 3, k + 1, k + 4, k + 3); } } };
+    for (let k = 0; k < 20; k++) { const sl = k % 2 ? 1 : -1; put(L - 10 - k * 8 + 2.9, sl * 5.35, 0.95, 0.85, `g${k + 1}`, true); }
+    for (let q = -7; q <= 5; q++) { const s0 = q * 58 + 26, i = Math.floor((((s0 % L) + L) % L) / L * N); if (!main(i)) continue; put(s0, t.half[i] + 0.35 + (sd0(1, i) - 2.4) / 2, 15.5, 2.35, 'halcyon', false, 1); put(s0 + 29, -(t.half[i] + 0.12 + (sd0(-1, i) - 2.1) / 2), 9.5, 1.15, 'costa', false, -1); }
+    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); pg.setAttribute('normal', new THREE.Float32BufferAttribute(V.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); pg.setAttribute('uv', new THREE.Float32BufferAttribute(T, 2)); pg.setIndex(I); pg.computeBoundingSphere();
+    const pm = surfaceMaterial('paint', { ...U, tP: { value: paint.tex } }, { vPars: 'varying vec2 vQ;', vMain: 'vQ = uv;', fPars: 'varying vec2 vQ; uniform sampler2D tP, tNoise;', params: { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6, side: THREE.DoubleSide }, body: 'float wr = smoothstep(0.30,0.60,texture2D(tNoise,vWp.xz*0.083+0.31).y+0.35*(texture2D(tNoise,vWp.xz*0.45).x-0.5)+0.12); diffuseColor.a = texture2D(tP,vQ).a*mix(0.55,0.95,wr); sCol = vec3(0.62,0.61,0.57); sRough = 0.6; sN = vec3(0.0,1.0,0.0);' });
+    const pmsh = new THREE.Mesh(pg, pm); pmsh.receiveShadow = true; pmsh.renderOrder = 1; pmsh.name = 'track-paint'; pmsh.matrixAutoUpdate = false; scene.add(pmsh); }
+  return { U };
+}
