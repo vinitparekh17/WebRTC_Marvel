@@ -40,8 +40,8 @@ export function createFx(ctx) {
 
   /** Dense tyre smoke from a sliding contact patch. I = 0..1 intensity. */
   function smoke(x, y, z, vx, vy, vz, I, hint) {
-    ground(x, z, hint); const l = 1.5 + 1.5 * R() + I * 0.7, s = 0.75 + 0.15 * R(), b = 0.26 + 0.18 * R();
-    puffs.emit(T, x + rs() * 0.12, y + 0.12, z + rs() * 0.12, vx + rs() * 1.1, vy + 0.35 + R() * 0.7, vz + rs() * 1.1, l, b, (1.5 + 1.7 * R()) * (0.55 + 0.6 * I), 2.4, 0.3 + 0.35 * R(), s, s, s * 1.015, (0.2 + 0.3 * R()) * (0.35 + 0.65 * I), g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12);
+    ground(x, z, hint); const l = 1.5 + 1.5 * R() + I * 0.7, s = 0.84 + 0.1 * R(), b = 0.26 + 0.18 * R();
+    puffs.emit(T, x + rs() * 0.12, y + 0.12, z + rs() * 0.12, vx + rs() * 1.1, vy + 0.35 + R() * 0.7, vz + rs() * 1.1, l, b, (1.5 + 1.7 * R()) * (0.4 + 0.8 * I), 2.4, 0.3 + 0.35 * R(), s * 0.97, s * 0.99, s * 1.03, (0.13 + 0.22 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3)), g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12);
   }
   /** Airborne dust: warm, denser, hugs the ground. */
   function dust(x, y, z, vx, vy, vz, k, r, gg, b, hint) {
@@ -71,13 +71,15 @@ export function createFx(ctx) {
     for (let w = 0; w < 4; w++) {
       const wh = car.wheels[w], b = base + w * 3, ax = ci * 24 + w * 4; toWorld(car, wh.x, 0.02, wh.z); const x0 = prev[b], y0 = prev[b + 1], z0 = prev[b + 2], x1 = W.x, y1 = W.y, z1 = W.z; prev[b] = x1; prev[b + 1] = y1; prev[b + 2] = z1;
       const side = wh.x > 0 ? 1 : -1, surf = wh.surface, hard = surf === 'asphalt' || surf === 'kerb' || surf === 'runoff', spinning = Math.max(0, wh.slipRatio || 0), roll = clamp(speed / 14 + spinning * 1.5, 0, 1);
-      const I = wh.contact === false ? 0 : smoothstep(0.05, 0.6, wh.slip || 0) * roll, wide = w < 2 ? 0.15 : 0.19, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
+      // Race traces: ordinary cornering peaks at slip 0.1 to 0.3 (a faint wisp at most); lock-ups, spins and launches are what make clouds.
+      const slip = wh.contact === false ? 0 : wh.slip || 0, launch = w > 1 && hard && car.throttle > 0.6 && !car.hold ? smoothstep(0.4, 2, speed) * smoothstep(19, 7, speed) : 0, stuck = wh.locked || wh.slipRatio < -0.5 || spinning > 0.5;
+      const I = Math.max(0.1 * smoothstep(0.14, 0.34, slip), stuck ? smoothstep(0.12, 0.6, slip) : smoothstep(0.34, 0.85, slip), 0.42 * launch) * Math.max(roll, launch), wide = w < 2 ? 0.15 : 0.19, sa = Math.min(1, Math.abs(Math.sin(wh.slipAngle || 0)));
       if (wh.contact === false) skids.lift(ci * 4 + w);
-      else if (hard) skids.mark(ci * 4 + w, x1, z1, wide + 0.1 * sa, smoothstep(0.01, 0.42, wh.slip || 0) * roll * clamp(0.36 + 0.3 * (wh.load ?? 1), 0.3, 0.74), 0, hint);
+      else if (hard) skids.mark(ci * 4 + w, x1, z1, wide + 0.1 * sa, Math.max(smoothstep(0.08, 0.6, slip) * roll, 0.5 * launch) * clamp(0.36 + 0.3 * (wh.load ?? 1), 0.3, 0.74), 0, hint);
       else skids.mark(ci * 4 + w, x1, z1, wide + 0.04, speed > 0.5 ? 0.85 : 0, surf === 'gravel' ? 2 : 1, hint);
       if (lod <= 0) continue;
       if (hard) {
-        if (I > 0.02) for (let i = 0, n = take(ax, (10 + 46 * I) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = spinning * 5; smoke(x0 + (x1 - x0) * f - fx * 0.18, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18, vx * k - fx * th, 0, vz * k - fz * th, I, hint); }
+        if (I > 0.008) for (let i = 0, n = take(ax, (7 + 50 * I) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = spinning * 5; smoke(x0 + (x1 - x0) * f - fx * 0.18, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18, vx * k - fx * th, 0, vz * k - fz * th, I, hint); }
         if (surf === 'runoff' && speed > 12) for (let i = 0, n = take(ax + 1, speed * 0.16 * lod * Q, dt); i < n; i++) { const f = R(); dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * 0.3, 0, vz * 0.3, 0.32, 0.3, 0.27, 0.22, hint); }
         continue;
       }
@@ -94,8 +96,8 @@ export function createFx(ctx) {
     if (lod > 0) {
       // Titanium skid blocks: the same bumps strike sparks lap after lap, harder under compression and downforce.
       // physics reports floor strikes; a low simmer over known bumps keeps flat-out straights alive between them
-      const bump = Math.sin(car.s * 0.043) * Math.sin(car.s * 0.0171 + 2) + 0.35 * Math.sin(car.s * 0.31); let hit = 0.45 * smoothstep(0.55, 1.05, bump) * smoothstep(66, 88, speed);
-      const li = car.impacts; if (li) for (let i = 0; i < li.length; i++) if (li[i].kind === 'floor') hit = Math.max(hit, 0.25 + li[i].strength * 1.5); hit = Math.min(1, hit);
+      const bump = Math.sin(car.s * 0.043) * Math.sin(car.s * 0.0171 + 2) + 0.35 * Math.sin(car.s * 0.31); let hit = 0.45 * smoothstep(0.55, 1.05, bump) * smoothstep(60, 82, speed);
+      const li = car.impacts; if (li) for (let i = 0; i < li.length; i++) if (li[i].kind === 'floor') hit = Math.max(hit, 0.35 + li[i].strength * 1.6); hit = Math.min(1, hit);
       m.spark += (hit - m.spark) * Math.min(1, dt * 18);
       if (m.spark > 0.06) {
         const n = take(ci * 24 + 16, 1500 * m.spark * lod * Q, dt), pulse = 0.5 + 0.5 * Math.sin(T * 61 + ci) * Math.sin(T * 23.7);
@@ -103,10 +105,11 @@ export function createFx(ctx) {
           if (R() < 0.7) { toWorld(car, rs() * 0.1, 0.08, -1.5); sparks.emit(T, W.x, W.y, W.z, vx * 0.8, 0, vz * 0.8, 0.07, g.y, g.x, g.z, 0.35 + 0.4 * R(), 0.62, 0, 1, 0.55 * m.spark); } }
       }
       // Wing-tip vortices: moist sea air condensing under load
-      const load = clamp((Math.abs(car.gLat || 0) - 2.2) / 2.2 + (Math.max(0, -(car.gLong || 0)) - 3) / 5, 0, 1) * smoothstep(42, 66, speed) * (0.75 + 0.25 * Math.sin(T * 13 + ci)) * smoothstep(0.05, 0.3, lod);
-      for (let s = 0; s < 2; s++) { toWorld(car, s ? -0.49 : 0.49, 0.86, -2.62); vort.trail(ci * 2 + s, T, W.x, W.y, W.z, load * 0.34); }
-      // Overrun flames on lift-off and full-throttle upshifts
-      const th = car.throttle || 0; if (T - m.popAt > 1.5 && m.pop === 0 && ((m.throttle > 0.6 && th < 0.2 && car.rpm > 9000 && T > m.lift) || (car.gear < m.gear && car.gear > 0 && car.rpm > 9500 && R() < 0.4))) { m.lift = T + 0.4; if (R() < 0.6) { m.pop = 1 + ((R() * 2.4) | 0); m.nextPop = T + 0.02; } } // hybrids burn clean: a flash on lift-off or a hard downshift is the exception m.throttle += (th - m.throttle) * Math.min(1, dt * 5); if (th > m.throttle) m.throttle = th; m.gear = car.gear;
+      const load = Math.max(clamp((Math.abs(car.gLat || 0) - 2.1) / 1.4, 0, 1), clamp((-(car.gLong || 0) - 3.4) / 1.5, 0, 1)) * smoothstep(42, 66, speed) * (0.75 + 0.25 * Math.sin(T * 13 + ci)) * smoothstep(0.05, 0.3, lod);
+      for (let s = 0; s < 2; s++) { toWorld(car, s ? -0.49 : 0.49, 0.86, -2.62); vort.trail(ci * 2 + s, T, W.x, W.y, W.z, load * 0.2); }
+      // Overrun flames on lift-off and hard downshifts
+      const th = car.throttle || 0; if (T - m.popAt > 1.5 && m.pop === 0 && ((m.throttle > 0.6 && th < 0.2 && car.rpm > 9000 && T > m.lift) || (car.gear < m.gear && car.gear > 0 && car.rpm > 9500 && R() < 0.4))) { m.lift = T + 0.4; if (R() < 0.6) { m.pop = 1 + ((R() * 2.4) | 0); m.nextPop = T + 0.02; } } // hybrids burn clean: a flash on lift-off or a hard downshift is the exception
+      m.throttle += (th - m.throttle) * Math.min(1, dt * 5); if (th > m.throttle) m.throttle = th; m.gear = car.gear;
       if (m.pop > 0 && T >= m.nextPop) { m.pop--; m.popAt = T; m.popK = 0.55 + 0.45 * R(); m.nextPop = T + 0.05 + 0.13 * R(); car.exhaustPop = (car.exhaustPop || 0) + 1; }
       const e = car.visual?.exhaust || EXHAUST; toWorld(car, e[0], e[1], e[2]); const ex = W.x, ey = W.y, ez = W.z, age = (T - m.popAt) / 0.06;
       if (age < 1) exhaust.add(ex, ey, ez, 0.22 + 0.4 * m.popK, -fx, 0.12, -fz, 0.075 + 0.035 * m.popK, m.popK * (1 - age * age), 1, m.popAt * 7 % 1);

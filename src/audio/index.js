@@ -68,12 +68,12 @@ export function createAudio({ track, quality, context = null } = {}) {
 
   function drive(v, car, nViews, now, room) { // map public car state to synthesis parameters
     const S = v.set, W = car.wheels, sp = car.speed; let slip = 0, lock = 0, kerb = 0, grass = 0, gravel = 0, air = 0;
-    for (let i = 0; i < 4; i++) { const w = W[i], s = w.surface; if (w.contact === false) { air++; continue; } const l = clamp(w.load ?? 1, 0.2, 2.2) / 2.2; if (s === 'gravel') gravel += 0.34; else if (s === 'grass') grass += 0.34; else { slip = Math.max(slip, (w.slip || 0) * (0.65 + 0.5 * l)); if (w.locked || (w.slipRatio || 0) < -0.45) lock = Math.max(lock, w.slip || 0); if (s === 'kerb') kerb += 0.42; } }
+    for (let i = 0; i < 4; i++) { const w = W[i], s = w.surface; if (w.contact === false) { air++; continue; } const l = clamp(w.load ?? 1, 0.2, 2.2) / 2.2; if (s === 'gravel') gravel += 0.34; else if (s === 'grass') grass += 0.34; else { slip = Math.max(slip, (w.slip || 0) * (0.65 + 0.5 * l)); if (w.locked || (w.slipRatio || 0) < -0.5) lock = Math.max(lock, w.slip || 0); if (s === 'kerb') kerb += 0.42; } }
     let scrape = 0, floor = 0; for (let i = 0; i < car.impacts.length; i++) { const m = car.impacts[i]; if (m.kind === 'floor') floor = Math.max(floor, 0.3 + m.strength); else if (m.kind === 'scrape' || m.kind === 'wall') scrape = Math.max(scrape, (0.3 + m.strength) * smoothstep(3, 20, sp)); }
-    const roll = smoothstep(2, 14, sp), scrub = clamp(Math.abs(car.gLat || 0) / 4.5, 0, 1) * 0.12 * roll; // loaded slicks always sing a little
+    const roll = smoothstep(2, 14, sp), scrub = clamp(Math.abs(car.gLat || 0) / 3.6, 0, 1) * 0.12 * roll; // loaded slicks always sing a little
     if (car.hold) { v.launch = car.rpm; v.launchAt = time; } // drivers keep the revs up until the clutch goes in
     const held = car.speed < 4 && time - v.launchAt < 0.7 ? v.launch || 0 : 0; S.rpm(Math.max(1200, car.rpm, held)); S.throttle(Math.max(car.throttle || 0, car.hold ? car.revs || 0 : held > 6000 ? 0.6 : 0)); S.gear(Math.max(0, car.gear)); S.speed(sp); S.boost(car.boost ? 1 : 0); S.harvest(car.brake > 0.05 && sp > 12 ? 0.55 + 0.45 * car.brake : 0); S.pop(car.exhaustPop || 0);
-    S.slip(Math.max(smoothstep(0.02, 0.85, slip) * roll, scrub)); S.lock(lock * roll); S.kerb(Math.min(1, kerb) * smoothstep(3, 25, sp)); S.grass(Math.min(1, grass) * smoothstep(2, 30, sp)); S.gravel(Math.min(1, gravel) * smoothstep(2, 25, sp)); S.scrape(Math.min(1, scrape)); S.floor(Math.min(1, floor)); S.road(air === 4 ? 0 : clamp(sp / 85, 0, 1) * 0.8);
+    S.slip(Math.max(smoothstep(0.05, 0.62, slip) * roll, scrub)); S.lock(lock * roll); S.kerb(Math.min(1, kerb) * smoothstep(3, 25, sp)); S.grass(Math.min(1, grass) * smoothstep(2, 30, sp)); S.gravel(Math.min(1, gravel) * smoothstep(2, 25, sp)); S.scrape(Math.min(1, scrape)); S.floor(Math.min(1, floor)); S.road(air === 4 ? 0 : clamp(sp / 85, 0, 1) * 0.8);
     // gather both listeners
     let ge = 0, gc = 0, pw = 0, pan = 0, cut = 900, near = 1e9, dop = 1, on = 0;
     for (let i = 0; i < nViews; i++) {

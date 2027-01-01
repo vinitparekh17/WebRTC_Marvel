@@ -47,20 +47,23 @@ uniform sampler2D uA, uB; varying vec4 vUvAge, vCol, vSoft; varying vec3 vL, vUp
 void main(){
   #include <logdepthbuf_fragment>
   vec2 p = vUvAge.xy; float u = vUvAge.w, sd = fract(vSoft.w * .137);
-  vec2 n = texture2D(uNoise, p * .16 + sd * 7. + vec2(0., u * .12)).rg - .5, n2 = texture2D(uNoise, p * .42 - sd * 3. - vec2(u * .18, 0.)).ba - .5;
+  vec2 n = textureLod(uNoise, p * .16 + sd * 7. + vec2(0., u * .12), 2.).rg - .5, n2 = textureLod(uNoise, p * .42 - sd * 3. - vec2(u * .18, 0.), 2.6).ba - .5; // blurred mips: the top octaves are only two texels wide and would print a lattice
   p += (n * .42 + n2 * .16) * (.35 + u); // the puff keeps folding as it ages
   float r = max(abs(p.x), abs(p.y)); if (r > .98) discard;
-  vec2 uv = (vec2(mod(vUvAge.z, ${ATLAS_GRID}.), floor(vUvAge.z / ${ATLAS_GRID}.)) + clamp(p * .5 + .5, .012, .988)) / ${ATLAS_GRID}.;
+  float tile = floor(vUvAge.z + .5); // interpolation error would flip floor() between two tiles pixel by pixel
+  vec2 uv = (vec2(mod(tile, ${ATLAS_GRID}.), floor(tile / ${ATLAS_GRID}. + .01)) + clamp(p * .5 + .5, .012, .988)) / ${ATLAS_GRID}.;
   vec4 B = texture2D(uB, uv); if (B.b < .004) discard;
   vec4 A = texture2D(uA, uv); A *= A; B.rg *= B.rg;
   // erosion: thin edges dissolve first, dense dust (vSoft.z -> 1) keeps harder edges
-  float er = u * .5 + (n2.x + n.y) * .35 * u, a = smoothstep(er, er + mix(1.05, .55, vSoft.z), B.b);
+  float er = u * .5 + (n2.x + n.y) * .35 * u, smk = 1. - smoothstep(.2, .5, vSoft.z), a = smoothstep(er, er + mix(1.15, .55, vSoft.z), B.b);
+  a *= mix(1., smoothstep(1., .25, dot(p, p) + (n.x * 1.5 + n2.y * .8) * (.3 + u)), smk); // smoke thins out into ragged wisps, never a rim
   a *= smoothstep(0., vSoft.y, vSoft.x) * vCol.a; if (a < .002) discard;
   vec3 w = vL * vL; float lit = w.x * (vL.x > 0. ? A.x : A.y) + w.y * (vL.y > 0. ? A.z : A.w) + w.z * (vL.z > 0. ? B.r : B.g);
   vec3 q = vUpL * vUpL; float up = q.x * (vUpL.x > 0. ? A.x : A.y) + q.y * (vUpL.y > 0. ? A.z : A.w) + q.z * (vUpL.z > 0. ? B.r : B.g), dn = q.x * (vUpL.x > 0. ? A.y : A.x) + q.y * (vUpL.y > 0. ? A.w : A.z) + q.z * (vUpL.z > 0. ? B.g : B.r);
   lit = mix(lit, .62, .3); // light scattered many times between overlapping puffs
   float thin = 1. - B.a * .8; // silver lining when looking into the sun
-  vec3 E = uSunCol * (lit * .82 + vPhase.x * thin * 1.5 + vPhase.y * .1) + uSkyCol * (.3 + .7 * up) + uGndCol * (.25 + .6 * dn);
+  vec3 sunC = mix(uSunCol, vec3(dot(uSunCol, vec3(.25, .6, .15))), .62 * smk); // white smoke loses most of the low sun's colour inside the cloud
+  vec3 E = sunC * (lit * .82 + vPhase.x * thin * 1.5 + vPhase.y * .1) + uSkyCol * (.3 + .7 * up) + uGndCol * (.25 + .6 * dn);
   gl_FragColor = vec4(vCol.rgb * E * RECIPROCAL_PI, a);
   ${FRAG_END}
 }` });
