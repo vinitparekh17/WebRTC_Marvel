@@ -3,7 +3,7 @@
 import { createAudio } from '../index.js';
 export const FPS = 60;
 export async function renderGame(game, seconds, { rate = 48000, before, each, setup } = {}) {
-  const ctx = new OfflineAudioContext(2, Math.ceil(seconds * rate), rate), audio = createAudio({ track: game.track, quality: game.ctx.quality, context: ctx }); audio.unlock(); await audio.ready; setup?.(audio); audio.raceStart(game); before?.(audio);
+  const ctx = new OfflineAudioContext(2, Math.ceil(seconds * rate), rate), audio = createAudio({ track: game.track, quality: game.ctx.quality, context: ctx }); audio.unlock(); await audio.ready; await audio.recorded; for (const r of Object.values(audio.graph.rec)) r.k = 1; setup?.(audio); audio.raceStart(game); before?.(audio);
   let fault = null; for (let i = 0; i < seconds * FPS - 1; i++) ctx.suspend(i / FPS).then(() => { try { if (each) each(i / FPS, i, audio); audio.update(1 / FPS, game); } catch (e) { fault ||= e; } ctx.resume(); }); // an exception must never leave the render suspended
   const buf = await ctx.startRendering(), out = wav64(buf); audio.dispose(); if (fault) console.error('render fault', fault.stack); return { wav: out, worklet: audio.worklet };
 }

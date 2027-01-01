@@ -18,4 +18,13 @@ Licence: https://polyhaven.com/license. Credit is not required; thank you to the
 | `palm_tree_bark` | Palm Tree Bark | Dimitrios Savva, Rico Cilliers | [1.3, 1.3] | https://polyhaven.com/a/palm_tree_bark |
 | `clay_roof_tiles_02` | Clay Roof Tiles 02 | Amal Kumar | [2.5, 2.5] | https://polyhaven.com/a/clay_roof_tiles_02 |
 
-Everything else in the game (cars, circuit, scenery, liveries, sponsors, music and sound) is original to this project.
+## Sound: NOX SOUND "Essentials", CC0
+
+Author: NOX SOUND. https://nox-sound-design.itch.io/essentials-series-sfx-nox-sound
+Edited and re-encoded in `public/snd/`.
+
+- Nature_Essentials: Ambiance_Sea, Cicadas, Forest_Birds, Wind_Forest
+- Vehicle_Essentials: Car_Trunk_Close_Impact, Car_Door_Closing_Exterior 01 to 03
+- Voices_Essentials: all Surprise, Laugh_Short, Laugh_Long and Breath_Gasp files, mixed into `crowd` and `cheer`
+
+Everything else in the game (cars, circuit, scenery, liveries, sponsors, music and all other sound) is original to this project.

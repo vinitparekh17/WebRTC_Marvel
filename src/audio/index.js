@@ -1,12 +1,15 @@
-// Audio director. Everything heard is synthesised at run time. See dsp.js (cars), buffers.js (rooms, crowd, sea, impacts), music.js.
+// Audio director. Cars, music and cues are synthesised at run time: dsp.js (cars), buffers.js (rooms, crowd, sea, impacts), music.js.
+// recorded.js adds CC0 recordings to the ambience and impacts once they have loaded; without them everything still works.
 import { clamp, smoothstep, lerp } from '../core/noise.js';
 import { STANDS, standFrame } from '../track/layout.js';
 import { createVoice, loadWorklet } from './voices.js';
 import { impulse, crowd, sea, gull, impact, noise } from './buffers.js';
 import { createMusic } from './music.js';
+import { loadRecorded, woods } from './recorded.js';
 
 const C_SOUND = 343, ALIAS = { sfx: 'effects', effect: 'effects', fx: 'effects', ambient: 'ambience', engines: 'engine', all: 'master' };
 const BUS_GAIN = { engine: 0.95, effects: 1.2, ambience: 0.6, music: 0.62, ui: 0.85 }; // mix reference; user volumes multiply these
+const REC = { crowd: 0.72, sea: 0.62, pines: 0.6, cicadas: 0.36, birds: 0.55 }, UNDER = { crowd: 0.7, sea: 0.4 }; // level of each recorded loop, and what is left of the synthesised bed beneath it
 
 export function createAudio({ track, quality, context = null } = {}) {
   const vol = { master: 0.8, engine: 0.9, effects: 0.9, ambience: 0.7, music: 0.7, ui: 0.6 }, duck = { engine: 1, effects: 1, ambience: 1, music: 1, ui: 1 };
@@ -22,15 +25,15 @@ export function createAudio({ track, quality, context = null } = {}) {
     glue.threshold.value = -20; glue.knee.value = 14; glue.ratio.value = 2.6; glue.attack.value = 0.008; glue.release.value = 0.2; glue.connect(pre);
     G = { master, glue }; for (const k of ['engine', 'effects', 'ambience', 'music', 'ui']) G[k] = gain(BUS_GAIN[k] * vv(vol[k]), k === 'ui' ? pre : glue);
     const conv = ctx.createConvolver(), hall = ctx.createConvolver(), wet = gain(0.9, glue); conv.buffer = impulse(ctx, 1.5, true); hall.buffer = impulse(ctx, 3, false); conv.connect(wet); hall.connect(G.music); G.reverb = conv; G.hall = hall; G.wet = wet; // race reverb is ducked together with the engines
-    const nb = noise(ctx, 1.2), loop = (buf, dest) => { const s = ctx.createBufferSource(), g = gain(0), p = ctx.createStereoPanner(); s.buffer = buf; s.loop = true; s.connect(p); p.connect(g); g.connect(dest); s.start(); return { s, g: g.gain, p: p.pan }; };
-    G.noise = nb; G.crowd = loop(crowd(ctx, 0), G.ambience); G.sea = loop(sea(ctx), G.ambience); G.cheer = crowd(ctx, 1); G.gulls = [gull(ctx, 5), gull(ctx, 9), gull(ctx, 23)];
+    const nb = noise(ctx, 1.2), loop = (buf, dest, pts) => { const s = ctx.createBufferSource(), g = gain(0), p = ctx.createStereoPanner(); s.buffer = buf; s.loop = true; if (pts) { s.loopStart = pts[0]; s.loopEnd = pts[1]; } s.connect(p); p.connect(g); g.connect(dest); s.start(0, pts ? pts[0] + Math.random() * 9 : 0); return { s, g: g.gain, p: p.pan }; };
+    G.loop = loop; G.rec = {}; G.noise = nb; G.crowd = loop(crowd(ctx, 0), G.ambience); G.sea = loop(sea(ctx), G.ambience); G.cheer = crowd(ctx, 1); G.gulls = [gull(ctx, 5), gull(ctx, 9), gull(ctx, 23)];
     G.hits = [impact(ctx, 0.08, 1), impact(ctx, 0.3, 2), impact(ctx, 0.35, 3), impact(ctx, 0.75, 4), impact(ctx, 1, 5)];
     music = createMusic(ctx, G, nb);
   }
   async function start() {
     if (context) ctx = context; else { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; ctx = new AC({ latencyHint: 'interactive' }); }
     ctx.resume?.()?.catch?.(() => {}); const worklet = await loadWorklet(ctx); if (dead) return; build();
-    for (let i = 0; i < NV + 2; i++) voices.push(createVoice(ctx, worklet, i * 7 + 3, G)); ready = true; api.worklet = worklet; if (queued) { api.ui(queued); queued = null; }
+    for (let i = 0; i < NV + 2; i++) voices.push(createVoice(ctx, worklet, i * 7 + 3, G)); ready = true; api.worklet = worklet; api.recorded = loadRecorded(ctx, quality?.name === 'low', (name, buf, pts) => { if (!dead) G.rec[name] = typeof pts === 'number' ? { buf, at: pts } : { ...G.loop(buf, G.ambience, pts), k: 0 }; }); if (queued) { api.ui(queued); queued = null; }
   }
   const wake = () => { if (!starting) { starting = start().catch((e) => console.warn('Audio could not start:', e?.message)); } else if (ctx && ctx.state !== 'running' && ctx.state !== 'closed' && !document.hidden) ctx.resume?.()?.catch?.(() => {}); };
   const onVis = () => { if (!ctx || context || ctx.state === 'closed') return; if (document.hidden) ctx.suspend?.(); else ctx.resume?.().catch?.(() => {}); }, EV = ['pointerdown', 'keydown', 'touchend'];
@@ -38,7 +41,7 @@ export function createAudio({ track, quality, context = null } = {}) {
 
   const setBus = (k, tc = 0.15) => { if (!G) return; const v = k === 'master' ? vv(vol.master) : BUS_GAIN[k] * vv(vol[k]) * duck[k]; G[k].gain.setTargetAtTime(v, ctx.currentTime, tc); if (k === 'engine') G.wet.gain.setTargetAtTime(0.9 * duck.engine, ctx.currentTime, tc); };
   const setDuck = (k, v, tc) => { if (duck[k] !== v) { duck[k] = v; setBus(k, tc); } };
-  function shot(buf, dest, g, rate = 1, pan = 0, send = 0, cut = 0) { const s = ctx.createBufferSource(), a = gain(g), p = ctx.createStereoPanner(); s.buffer = buf; s.playbackRate.value = rate; p.pan.value = pan; s.connect(a); let f = null; if (cut) { f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cut; a.connect(f); f.connect(p); } else a.connect(p); p.connect(dest); let r = null; if (send) { r = gain(send, G.reverb); p.connect(r); } s.onended = () => { s.disconnect(); a.disconnect(); p.disconnect(); f?.disconnect(); r?.disconnect(); }; s.start(); }
+  function shot(buf, dest, g, rate = 1, pan = 0, send = 0, cut = 0, at = 0) { const s = ctx.createBufferSource(), a = gain(g), p = ctx.createStereoPanner(); s.buffer = buf; s.playbackRate.value = rate; p.pan.value = pan; s.connect(a); let f = null; if (cut) { f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cut; a.connect(f); f.connect(p); } else a.connect(p); p.connect(dest); let r = null; if (send) { r = gain(send, G.reverb); p.connect(r); } s.onended = () => { s.disconnect(); a.disconnect(); p.disconnect(); f?.disconnect(); r?.disconnect(); }; s.start(0, at); }
   /** Short tuned blip: partials [[ratio, level]], soft attack so it never clicks. */
   function tone(f, at, len, v, parts = [[1, 1], [2, 0.18]], glide = 1, type = 'sine') { const t = ctx.currentTime + 0.005 + at, g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.006); g.gain.setTargetAtTime(0, t + len * 0.4, len * 0.22); g.connect(G.ui); let last; for (const [r, l] of parts) { const o = ctx.createOscillator(), a = gain(l, g); o.type = type; o.frequency.setValueAtTime(f * r, t); if (glide !== 1) o.frequency.exponentialRampToValueAtTime(f * r * glide, t + len); o.connect(a); o.start(t); o.stop(t + len * 2.2 + 0.05); last = o; } last.onended = () => g.disconnect(); }
   const GLASS = [[1, 1], [2.01, 0.3], [5.4, 0.07]], BEEP = [[1, 1], [2, 0.3], [3, 0.12]];
@@ -49,7 +52,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   };
   UI.hover = UI.move; UI.select = UI.confirm = UI.click = UI.ok; UI.error = UI.deny; UI.cancel = UI.close = UI.back;
 
-  function cheer(k, now) { if (now - cheerAt < 5) return; cheerAt = now; const near = clamp(G.crowdNear || 0, 0, 1) * 0.8 + 0.12; shot(G.cheer, G.ambience, k * near, 0.94 + Math.random() * 0.12, 0, 0.1); }
+  function cheer(k, now) { if (now - cheerAt < 5) return; cheerAt = now; const near = clamp(G.crowdNear || 0, 0, 1) * 0.8 + 0.12; const r = G.rec.cheer, q = 0.94 + Math.random() * 0.12; shot(G.cheer, G.ambience, k * near * (r ? 0.75 : 1), q, 0, 0.1); if (r) shot(r.buf, G.ambience, k * near * 0.75, q, 0, 0.1, 0, r.at); }
   function events(game, now) {
     const r = game.race; if (!r?.events) return; if (r !== race) { race = r; lastEvent = r.events.length ? r.events[r.events.length - 1].id : 0; return; }
     for (let i = 0; i < r.events.length; i++) {
@@ -89,7 +92,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   }
 
   const api = {
-    worklet: null, unlock: wake, get context() { return ctx; }, get ready() { return starting; }, get graph() { return G; }, get music() { return music; }, get voices() { return voices; },
+    worklet: null, recorded: null, unlock: wake, get context() { return ctx; }, get ready() { return starting; }, get graph() { return G; }, get music() { return music; }, get voices() { return voices; },
     raceStart(game) { active = true; race = null; time = 0; for (const v of views) v.live = false; if (game?.race) { race = game.race; lastEvent = 0; } },
     raceStop() { active = false; race = null; if (!ready) return; const now = ctx.currentTime; for (const v of voices) if (v.car) { v.car = null; v.level(0, 0, 0, 2000, 0, now); v.hold = 0.12; } },
     update(dt, game) {
@@ -112,18 +115,22 @@ export function createAudio({ track, quality, context = null } = {}) {
     ui(name) { if (!ready) { wake(); queued = name; return; } (UI[name] || UI.move)(); },
     setVolume(bus, v) { const k = ALIAS[bus] || bus; if (!(k in vol)) return; vol[k] = clamp(+v || 0, 0, 1); setBus(k, 0.03); if (k === 'music') ownMusic = true; else if (k === 'ui' && !ownMusic) { vol.music = clamp(vol.ui * 1.17, 0, 1); setBus('music', 0.03); } } /* one "Menus" slider covers music and blips until a music slider exists */,
     getVolume: (bus) => vol[ALIAS[bus] || bus],
-    dispose() { dead = true; if (typeof removeEventListener === 'function') { for (const e of EV) removeEventListener(e, wake); document.removeEventListener('visibilitychange', onVis); } music?.dispose(); for (const v of voices) v.dispose(); voices = []; ready = false; if (G) { G.crowd.s.stop(); G.sea.s.stop(); } if (ctx && !context) ctx.close?.().catch?.(() => {}); },
+    dispose() { dead = true; if (typeof removeEventListener === 'function') { for (const e of EV) removeEventListener(e, wake); document.removeEventListener('visibilitychange', onVis); } music?.dispose(); for (const v of voices) v.dispose(); voices = []; ready = false; if (G) { G.crowd.s.stop(); G.sea.s.stop(); for (const k in G.rec) G.rec[k].s?.stop(); } if (ctx && !context) ctx.close?.().catch?.(() => {}); },
   };
   function hits(v, car, n, now, room) {
     for (let i = 0; i < car.impacts.length; i++) {
       const m = car.impacts[i], id = m.id || 0; if (id <= v.lastHit) continue; v.lastHit = id; if (m.kind === 'floor' || m.kind === 'scrape' || m.strength < 0.05 || now - hitAt < 0.045) continue; hitAt = now;
       let g = 0, pan = 0; for (let k = 0; k < n; k++) { const L = views[k], dx = m.x - L.x, dz = m.z - L.z, d = Math.max(1, Math.hypot(dx, dz)), a = att(d * L.zoom); if (a > g) { g = a; pan = (dx * L.rx + dz * L.rz) / d * smoothstep(1, 8, d) * 0.8; } }
-      const s = m.strength, b = G.hits[s < 0.14 ? 0 : s < 0.4 ? 1 + ((id | 0) % 2) : s < 0.75 ? 3 : 4]; shot(b, G.effects, g * (0.3 + 1.0 * Math.min(1, s)), 0.88 + Math.random() * 0.26, pan, room * 2, 2500 + 12000 * g);
+      const s = m.strength, b = G.hits[s < 0.14 ? 0 : s < 0.4 ? 1 + ((id | 0) % 2) : s < 0.75 ? 3 : 4]; const q = 0.88 + Math.random() * 0.26, a = g * (0.3 + 1.0 * Math.min(1, s)), r = s > 0.55 && G.rec.hit_heavy || G.rec[['hit_a', 'hit_b', 'hit_c'][(id | 0) % 3]]; shot(b, G.effects, a, q, pan, room * 2, 2500 + 12000 * g);
+      if (r) shot(r.buf, G.effects, a * lerp(0.55, 0.24, smoothstep(0.2, 0.6, s)), q * lerp(1.25, 0.72, Math.min(1, s)), pan, room * 2, 1800 + 12000 * g, r.at); // a real slam under the splinters, deeper the harder it is; held back in big hits so that the mix compressor does not pull their thump down
     }
   }
   function ambience(n, now, dt, menu) {
-    let c = 0, cp = 0, se = 0, sp = 0, w = 0; for (let k = 0; k < n; k++) { const L = views[k]; for (const f of stands) { const dx = f.x + f.ox * 8 - L.x, dz = f.z + f.oz * 8 - L.z, a = clamp(dx * f.ax + dz * f.az, -f.len / 2, f.len / 2), qx = dx - 0, qz = dz - 0, along = -(dx * f.ax + dz * f.az), nx = dx + f.ax * clamp(along, -f.len / 2, f.len / 2), nz = dz + f.az * clamp(along, -f.len / 2, f.len / 2), d = Math.hypot(nx, nz), g = (14 / (14 + d)) ** 1.35; c = Math.max(c, g) + 0.25 * Math.min(c, g); cp += g * (nx * L.rx + nz * L.rz) / Math.max(4, d); w += g; } const g = 1 / (1 + Math.max(0, 390 - L.z) / 90) * (1 / (1 + Math.max(0, L.y - 8) / 60)); if (g > se) { se = g; sp = L.rz; } }
-    G.crowdNear = Math.min(1, c * 1.6); G.crowd.g.setTargetAtTime(Math.min(0.8, c * 1.1), now, 0.25); G.crowd.p.setTargetAtTime(clamp(cp / Math.max(w, 0.01), -0.7, 0.7), now, 0.2); G.sea.g.setTargetAtTime(se * 0.55, now, 0.3); G.sea.p.setTargetAtTime(clamp(sp, -1, 1) * 0.55, now, 0.3);
+    let tr = 0, c = 0, cp = 0, se = 0, sp = 0, w = 0; for (let k = 0; k < n; k++) { const L = views[k]; tr = Math.max(tr, woods(L.x, L.z)); for (const f of stands) { const dx = f.x + f.ox * 8 - L.x, dz = f.z + f.oz * 8 - L.z, a = clamp(dx * f.ax + dz * f.az, -f.len / 2, f.len / 2), qx = dx - 0, qz = dz - 0, along = -(dx * f.ax + dz * f.az), nx = dx + f.ax * clamp(along, -f.len / 2, f.len / 2), nz = dz + f.az * clamp(along, -f.len / 2, f.len / 2), d = Math.hypot(nx, nz), g = (14 / (14 + d)) ** 1.35; c = Math.max(c, g) + 0.25 * Math.min(c, g); cp += g * (nx * L.rx + nz * L.rz) / Math.max(4, d); w += g; } const g = 1 / (1 + Math.max(0, 390 - L.z) / 90) * (1 / (1 + Math.max(0, L.y - 8) / 60)); if (g > se) { se = g; sp = L.rz; } }
+    G.crowdNear = Math.min(1, c * 1.6); const cg = Math.min(0.8, c * 1.1), pc = clamp(cp / Math.max(w, 0.01), -0.7, 0.7), ps = clamp(sp, -1, 1) * 0.55, R = G.rec, quiet = 1 - 0.7 * G.crowdNear, sway = 0.75 + 0.25 * Math.sin(time * 0.23);
+    const bed = (name, g, p, tc) => { const r = R[name]; if (!r) return 0; r.k = Math.min(1, r.k + dt / 3); r.g.setTargetAtTime(g * REC[name] * r.k, now, tc); r.p.setTargetAtTime(p, now, tc); return r.k; }; // fades in over 3 s when its file arrives
+    G.crowd.g.setTargetAtTime(cg * lerp(1, UNDER.crowd, bed('crowd', cg, pc, 0.25)), now, 0.25); G.crowd.p.setTargetAtTime(pc, now, 0.2); G.sea.g.setTargetAtTime(se * 0.55 * lerp(1, UNDER.sea, bed('sea', se * 0.55, ps, 0.3)), now, 0.3); G.sea.p.setTargetAtTime(ps, now, 0.3);
+    bed('pines', (0.1 + 0.9 * tr) * sway, 0, 0.5); bed('cicadas', tr * quiet * (0.6 + 0.4 * Math.sin(time * 0.071 + 1)), 0, 0.6); bed('birds', smoothstep(0.1, 0.6, tr) * quiet, 0, 0.6);
     if ((gullAt -= dt) < 0) { gullAt = 7 + Math.random() * 16; if (se > 0.12) shot(G.gulls[(Math.random() * 3) | 0], G.ambience, 0.1 + 0.16 * se, 0.85 + Math.random() * 0.35, Math.random() * 1.6 - 0.8, 0.12, 5000); }
   }
   return api;
