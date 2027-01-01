@@ -39,13 +39,15 @@ void main(){
   int ci = int(a5.w + .5) - 1;
   if (ci >= 0) {
     vec4 C = uCar[ci]; vec2 rel = p.xz - C.xy, k = cameraPosition.xz - C.xy, left = vec2(C.w, -C.z); float along = dot(rel, C.zw), lat = abs(dot(rel, left)), kd = length(k);
-    near *= 1. - .9 * smoothstep(-2.7, -2.1, along) * smoothstep(2.9, 2.3, along) * smoothstep(1.15 + size * .5, .8 + size * .3, lat);
-    float chase = smoothstep(.55, .9, -dot(k, C.zw) / max(kd, .01)) * smoothstep(24., 11., kd);
-    near *= (1. - .75 * smoothstep(.15, .7, u)) * mix(.45 + .55 * chase, 1., smoothstep(5., 22., dist)); // thins fast, and more so for whoever drives into it
-    near *= 1. - .68 * (1. - chase) * smoothstep(.9, .985, -dot(k, C.zw) / max(kd, .01)); // a follower looks along the whole trail: dozens of puffs stack up
-    near *= 1. - chase * smoothstep(.2, -1.2, along) * mix(.1 + .75 * smoothstep(-1.2, -4.2, along), .94, smoothstep(1.5 + size * .8, 1. + size * .55, lat)); // clear lane over the rear tyres, open flanks
+    float start = step(.14, a5.z); // race starts are lower and already thin: the cuts below are for lock-up trails
+    near *= 1. - .9 * smoothstep(-2.7, -2.1, along) * smoothstep(2.9, 2.3, along) * smoothstep(1.02, .7, lat);
+    near *= 1. - .5 * smoothstep(-3.4, -2.3, along) * smoothstep(-.1, -1.2, along) * smoothstep(2., 1.3, lat); // lighter beside the rear tyre so it never turns milky
+    float back = -dot(k, C.zw) / max(kd, .01), chase = smoothstep(.55, .9, back) * smoothstep(24., 11., kd);
+    near *= mix(.45 + .55 * max(chase, start), 1., smoothstep(5., 22., dist)) * (1. - mix(.6, .5, start) * (1. - chase) * smoothstep(.9, .985, back)); // thinner for whoever drives into it or looks along the whole trail
+    near *= 1. - chase * smoothstep(.2, -1.4, along) * mix((.05 + .6 * smoothstep(-2., -6., along)) * (1. - .7 * start), mix(.93, .7, start), smoothstep(1.5 + size * .7, 1. + size * .5, lat)); // clear lane over the rear tyres, open flanks
+    vec3 ax = vec3(C.z, 0., C.w); wp += ax * dot(wp - p, ax) * (1. - start) * .9 * smoothstep(0., .25, t) * smoothstep(1.3, .2, u); // the slipstream draws it out along the wake
   }
-  vCol = vec4(a3.rgb, a3.a * near * smoothstep(0., .06, u) * pow(1. - u, 1.35));
+  vCol = vec4(a3.rgb, a3.a * near * (ci >= 0 ? smoothstep(0., .035, t) * (1. - u) * (1. - .45 * u) : smoothstep(0., .06, u) * pow(1. - u, 1.35)));
   vSoft = vec4(wp.y - g.x - dot(g.yz, wp.xz - p.xz), .1 + size * .4, a5.z, seed);
   vec3 transformed = wp; vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition;
   if (u >= 1. || t < 0. || vCol.a < .002) gl_Position = vec4(2., 2., 2., 1.);

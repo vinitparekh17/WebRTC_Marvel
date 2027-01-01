@@ -39,10 +39,11 @@ export function createFx(ctx) {
   };
 
   /** Dense tyre smoke from a sliding contact patch. I = 0..1 intensity. */
-  function smoke(x, y, z, vx, vy, vz, I, hint, ci, thin) {
-    ground(x, z, hint); const s = 0.68 + 0.12 * R(), b = 0.2 + 0.14 * R(), l = thin ? 0.6 + 0.8 * R() : 0.55 + 0.6 * R() + I * 0.2, big = thin ? 0.7 + 0.8 * R() : (1.2 + 1.5 * R()) * (0.4 + 0.75 * I);
-    const a = thin ? (0.12 + 0.16 * R()) * (0.3 + 0.7 * thin) : (0.13 + 0.13 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
-    puffs.emit(T, x + rs() * 0.1, y + 0.1, z + rs() * 0.1, vx + rs() * 0.9, vy + 0.25 + R() * 0.5, vz + rs() * 0.9, l, b, big, 2.4, thin ? 0.08 : 0.25 + 0.3 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, 0.12, ci + 1);
+  function smoke(x, y, z, vx, vy, vz, I, hint, ci, thin, speed) {
+    ground(x, z, hint); const s = (thin ? 0.58 : 0.68) + 0.12 * R(), b = thin ? 0.22 + 0.1 * R() : 0.17 + 0.1 * R();
+    const l = thin ? 0.9 + 0.9 * R() : clamp(20 / (speed + 1), 0.4, 1.5) * (0.6 + 0.8 * R()); // a lock-up trail is two to three car lengths long at any speed
+    const big = thin ? 0.9 + 0.9 * R() : (0.75 + 0.95 * R()) * (0.5 + 0.6 * I), a = thin ? (0.075 + 0.1 * R()) * (0.45 + 0.55 * thin) : (0.1 + 0.1 * R()) * (0.14 + 0.86 * Math.sqrt(I) * Math.min(1, I * 3));
+    puffs.emit(T, x + rs() * 0.07, y + 0.07, z + rs() * 0.07, vx + rs() * 0.7, vy + 0.25 + R() * 0.5, vz + rs() * 0.7, l, b, big, thin ? 2.4 : 1.6, thin ? 0.2 : 0.35 + 0.35 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, thin ? 0.18 : 0.1, ci + 1);
   }
   /** Airborne dust: warm, denser, hugs the ground. */
   function dust(x, y, z, vx, vy, vz, k, r, gg, b, hint) {
@@ -80,7 +81,7 @@ export function createFx(ctx) {
       else skids.mark(ci * 4 + w, x1, z1, wide + 0.04, speed > 0.5 ? 0.85 : 0, surf === 'gravel' ? 2 : 1, hint);
       if (lod <= 0) continue;
       if (hard) {
-        if (I > 0.008) for (let i = 0, n = take(ax, (thin ? 10 + 30 * thin : (6 + 40 * I) * (0.85 + speed / 38)) * lod * Q, dt); i < n; i++) { const f = R(), k = 0.12 + 0.3 * R(), th = Math.min(spinning, 1) * 4, o = side * (w < 2 ? 0.2 : 0.05), ov = side * (w < 2 ? 2.5 + 4 * R() : 0.6 * R()); smoke(x0 + (x1 - x0) * f - fx * 0.18 + fz * o, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18 - fx * o, vx * k - fx * th + fz * ov, 0, vz * k - fz * th - fx * ov, I, hint, ci, thin); }
+        if (I > 0.008) for (let i = 0, n = take(ax, (thin ? 22 + 50 * thin : (6 + 46 * I) * (0.9 + speed / 24)) * lod * Q, dt); i < n; i++) { const f = R(), k = thin ? 0.1 + 0.25 * R() : 0.08 + 0.62 * R() * R(), th = thin ? 1.5 + 2.5 * R() : Math.min(spinning, 1) * 4, o = side * (w < 2 ? 0.14 : 0.05), ov = side * (w < 2 ? 1.5 + 3.5 * R() : thin ? 0.4 + 2.2 * R() : 0.6 * R()); smoke(x0 + (x1 - x0) * f - fx * 0.18 + fz * o, y0 + (y1 - y0) * f, z0 + (z1 - z0) * f - fz * 0.18 - fx * o, vx * k - fx * th + fz * ov, 0, vz * k - fz * th - fx * ov, I, hint, ci, thin, speed); }
         if (surf === 'runoff' && speed > 12) for (let i = 0, n = take(ax + 1, speed * 0.16 * lod * Q, dt); i < n; i++) { const f = R(); dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * 0.3, 0, vz * 0.3, 0.32, 0.3, 0.27, 0.22, hint); }
         continue;
       }
@@ -114,6 +115,7 @@ export function createFx(ctx) {
       if (m.pop > 0 && T >= m.nextPop) { m.pop--; m.popAt = T; m.popK = R() < 0.3 ? 0.55 + 0.45 * R() : 0; m.nextPop = T + 0.05 + 0.13 * R(); car.exhaustPop = (car.exhaustPop || 0) + 1; }
       const e = car.visual?.exhaust || EXHAUST; toWorld(car, e[0], e[1], e[2]); const ex = W.x, ey = W.y, ez = W.z, age = (T - m.popAt) / 0.06; // most pops are only heard; about one in three shows a flame
       if (age < 1) exhaust.add(ex, ey, ez, 0.26 + 0.3 * m.popK, -fx, 0.1, -fz, 0.07 + 0.03 * m.popK, m.popK * (1 - age * age), 1, m.popAt * 7 % 1);
+      if (age < 1.5 && m.popK > 0) { const k = m.popK * (1 - age / 1.5); exhaust.add(ex, ey - 0.14, ez, 0.5, -fx, 0, -fz, 0.46, k, 2, 0); } // its light on the diffuser and rain light
       if (lod > 0.4) exhaust.add(ex, ey, ez, 1.6 + 1.2 * clamp(speed / 60, 0, 1), -fx, 0.1, -fz, 0.3, 0.35 + 0.65 * th, 0, ci * 0.173);
       // leaves lifted from the verge by the wake
       if (Math.abs(car.lateral) > track.half[hint] - 2.5 && speed > 25) for (let i = 0, n = take(ci * 24 + 17, 5 * lod * Q, dt); i < n; i++) { toWorld(car, rs() * 1.4, 0.1, -3); ground(W.x, W.z, hint); const w = R(); flakes.emit(T, W.x, W.y, W.z, vx * 0.35 + rs() * 2, 1.5 + 2.5 * R(), vz * 0.35 + rs() * 2, 3 + 3 * R(), g.y, g.x, g.z, 0.02 + 0.014 * R(), 0.2 + 0.1 * w, 0.17 - 0.06 * w, 0.035, 0.6, FLAKE.leaf, R() * 997, 3.2, 0.1); }
@@ -137,7 +139,7 @@ export function createFx(ctx) {
       const w = shared.u.uWind.value; w.x = 1.1 + 0.6 * Math.sin(T * 0.21); w.z = -0.7 + 0.5 * Math.sin(T * 0.17 + 1);
       const cars = game.cars, views = game.allViews || game.views, n = Math.min(cars.length, MAX_CARS);
       for (let i = 0; i < n; i++) {
-        const c = cars[i], m = mem[i]; if (m.car !== c) { m.car = c; m.live = false; m.seen.clear(); m.pop = 0; m.throttle = 0; m.gear = c.gear; m.spark = 0; m.start = 0.15 + 0.85 * R() * R(); } // some drivers get off the line cleanly
+        const c = cars[i], m = mem[i]; if (m.car !== c) { m.car = c; m.live = false; m.seen.clear(); m.pop = 0; m.throttle = 0; m.gear = c.gear; m.spark = 0; m.start = 0.25 + 0.75 * R(); } // some drivers get off the line cleanly
         { const q = c.renderQuat; puffs.cars[i].set(c.renderPos.x, c.renderPos.z, 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)); }
         let d = 1e9; for (let v = 0; v < views.length; v++) { const p = views[v].camera.position; d = Math.min(d, Math.hypot(p.x - c.renderPos.x, p.y - c.renderPos.y, p.z - c.renderPos.z)); }
         stepCar(c, i, dt, smoothstep(330, 45, d));
