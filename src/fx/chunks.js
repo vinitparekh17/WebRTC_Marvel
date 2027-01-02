@@ -27,6 +27,7 @@ void main(){
   vec3 sc = a2.w * vec3(1., .55 + .4 * h2.z, a3.w), l = position * (1. + .35 * (hash31(dot(position, vec3(3.1, 7.7, 1.3)) + a4.y) - .5)); vec3 nn = normal / max(sc, 1e-4) * a2.w;
   #endif
   sc *= alive ? smoothstep(0., .04, life - t) * min(1., (life - t) * 3.) : 0.;
+  sc *= smoothstep(.5, 4.5, distance(cameraPosition, p)) * .62 + .38; // bits that fly past the lens stay small
   vec3 wp = p + M * (l * sc); vN = normalize(M * nn); vP = position; vW = wp; vAlb = a3.rgb * (.75 + .5 * h.x); vKind = vec2(kind, a4.w); vA = a4.y;
   vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition; if (!alive) gl_Position = vec4(2., 2., 2., 1.);
   vec3 transformed = wp; vec4 worldPosition = vec4(wp, 1.);

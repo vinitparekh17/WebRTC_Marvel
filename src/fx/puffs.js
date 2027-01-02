@@ -47,7 +47,17 @@ void main(){
     near *= 1. - chase * smoothstep(.2, -1.4, along) * mix((.05 + .6 * smoothstep(-2., -6., along)) * (1. - .7 * start), mix(.93, .7, start), smoothstep(1.5 + size * .7, 1. + size * .5, lat)); // clear lane over the rear tyres, open flanks
     vec3 ax = vec3(C.z, 0., C.w); wp += ax * dot(wp - p, ax) * (1. - start) * .9 * smoothstep(0., .25, t) * smoothstep(1.3, .2, u); // the slipstream draws it out along the wake
   }
-  vCol = vec4(a3.rgb, a3.a * near * (ci >= 0 ? smoothstep(0., .035, t) * (1. - u) * (1. - .45 * u) : smoothstep(0., .06, u) * pow(1. - u, 1.35)));
+  // Dust (a5.w negative) starts behind its tyre: a flat veil over the rubber would turn it beige and print the wing shadow on it.
+  int di = int(.5 - a5.w) - 1;
+  if (di >= 0) {
+    vec4 C = uCar[di]; vec2 rel = p.xz - C.xy, k = cameraPosition.xz - C.xy, left = vec2(C.w, -C.z); float along = dot(rel, C.zw), lat = abs(dot(rel, left)), kd = length(k);
+    float back = -dot(k, C.zw) / max(kd, .01), chase = smoothstep(.93, .985, back) * smoothstep(24., 11., kd), r = size * mix(.6, .22, chase); near *= 1. - .5 * (1. - chase) * smoothstep(.9, .985, back);
+    near *= 1. - .94 * smoothstep(-3. - r, -2.1 - r * .5, along) * smoothstep(3.2 + r, 2.3, along) * smoothstep(mix(1.9, 1.4, chase) + r, mix(1.15, 1., chase) + r * mix(.7, .3, chase), lat);
+    float sd = 99.; for (int j = 0; j < 2; j++) { vec2 o = C.zw * (j < 1 ? -1.6 : 1.7), sv = k - o; sd = min(sd, length(rel - o - sv * clamp(dot(rel - o, sv) / max(dot(sv, sv), .01), 0., 1.))); }
+    near *= 1. - mix(.9, .78, chase) * smoothstep(26., 12., kd) * smoothstep(mix(1.5, 1.2, chase) + r, .7 + r * .6, sd); // nothing thick between a near camera and either axle
+    near *= 1. - chase * .9 * smoothstep(.2, -1.4, along) * smoothstep(1.25 + r, .75 + r * .5, lat); near *= 1. + .5 * chase; // the following camera looks down a clear lane between two plumes
+  }
+  vCol = vec4(a3.rgb, a3.a * near * (ci >= 0 ? smoothstep(0., .035, t) * (1. - u) * (1. - .45 * u) : smoothstep(0., a5.w < -.5 ? .16 : .06, u) * pow(1. - u, 1.35)));
   vSoft = vec4(wp.y - g.x - dot(g.yz, wp.xz - p.xz), .1 + size * .4, a5.z, seed);
   vec3 transformed = wp; vec4 mvPosition = viewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mvPosition;
   if (u >= 1. || t < 0. || vCol.a < .002) gl_Position = vec4(2., 2., 2., 1.);

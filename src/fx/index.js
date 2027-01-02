@@ -46,9 +46,9 @@ export function createFx(ctx) {
     puffs.emit(T, x + rs() * 0.07, y + 0.07, z + rs() * 0.07, vx + rs() * 0.7, vy + 0.25 + R() * 0.5, vz + rs() * 0.7, l, b, big, thin ? 2.4 : 1.6, thin ? 0.2 : 0.35 + 0.35 * R(), s * 0.97, s * 0.99, s * 1.03, a, g.y, g.x, g.z, R() * 997, 0.22, 0.9, thin ? 0.18 : 0.1, ci + 1);
   }
   /** Airborne dust: warm, denser, hugs the ground. */
-  function dust(x, y, z, vx, vy, vz, k, r, gg, b, hint) {
+  function dust(x, y, z, vx, vy, vz, k, r, gg, b, hint, ci = -1) {
     ground(x, z, hint); const t = 0.8 + 0.4 * R();
-    puffs.emit(T, x + rs() * 0.2, y + 0.1, z + rs() * 0.2, vx + rs() * 1.6, vy + 0.5 + R() * 1.5 * k, vz + rs() * 1.6, 1.3 + 1.9 * R(), 0.3 + 0.25 * R(), (1.5 + 2 * R()) * (0.6 + 0.5 * k), 2, 0.12, r * t, gg * t, b * t, (0.2 + 0.32 * R()) * k, g.y, g.x, g.z, R() * 997, 0.18, 1, 0.65);
+    puffs.emit(T, x + rs() * 0.2, y + 0.1, z + rs() * 0.2, vx + rs() * 1.6, vy + 0.5 + R() * 1.5 * k, vz + rs() * 1.6, 1.3 + 1.9 * R(), 0.3 + 0.25 * R(), (1.5 + 2 * R()) * (0.6 + 0.5 * k), 2, 0.12, r * t, gg * t, b * t, (0.2 + 0.32 * R()) * k, g.y, g.x, g.z, R() * 997, 0.18, 1, ci < 0 ? 0.65 : 0.4, -ci - 1);
   }
   function spark(x, y, z, vx, vy, vz, life, w, heat, gain) { sparks.emit(T, x, y, z, vx, vy, vz, life, g.y, g.x, g.z, w, heat, R() * 997, 0, gain); }
 
@@ -86,13 +86,15 @@ export function createFx(ctx) {
         continue;
       }
       if (speed < 1.5 && spinning < 0.2) continue;
-      const v = clamp(speed / 35, 0, 1.2), dig = clamp(0.35 + (wh.slip || 0) * 0.6 + spinning * 0.4, 0.35, 1.2), gravel = surf === 'gravel';
-      for (let i = 0, n = take(ax, (gravel ? 30 : 16) * v * dig * lod * Q, dt); i < n; i++) { const f = R(), k = 0.2 + 0.3 * R(); if (gravel) dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * k + fz * side * 1.4, 0.4, vz * k - fx * side * 1.4, 0.62 + 0.38 * dig, 0.36, 0.31, 0.235, hint); else dust(x0 + (x1 - x0) * f, y1, z0 + (z1 - z0) * f, vx * k, 0.1, vz * k, 0.5 * dig, 0.2, 0.17, 0.12, hint); }
+      // everything leaves from behind the contact patch and flies with the car for a moment, so that it is seen over the grass and from the chase camera
+      const v = clamp(speed / 35, 0, 1.2), slide = Math.max(wh.slip || 0, spinning), dig = clamp(0.35 + slide * 0.6, 0.35, 1.2), tear = smoothstep(0.25, 0.8, slide), gravel = surf === 'gravel', rate = v * lod * Q, ax1 = side * fz, az1 = -side * fx, rear = w > 1 ? 1.25 : 0.75;
+      const bx = x0 - fx * 0.42, bz = z0 - fz * 0.42, mx = x1 - x0, mz = z1 - z0, my = y1 - y0;
+      for (let i = 0, n = take(ax, (gravel ? 30 * dig : 11 + 20 * tear) * rate, dt); i < n; i++) { const f = R(), k = w > 1 ? 0.5 + 0.45 * R() : 0.2 + 0.3 * R(), o = 1 + 3.4 * R(), out = w > 1 ? 0.3 + 0.8 * R() : 0.15, l = 0.85 + 0.3 * R(); if (gravel) dust(bx + mx * f + ax1 * out, y0 + my * f + 0.1, bz + mz * f + az1 * out, vx * k + ax1 * o, 0.5, vz * k + az1 * o, 0.95 + 0.4 * dig, 0.5 * l, 0.44 * l, 0.35 * l, hint, ci); else dust(bx + mx * f + ax1 * out, y0 + my * f + 0.25, bz + mz * f + az1 * out, vx * k + ax1 * o, 0.7, vz * k + az1 * o, 0.85 + 0.35 * tear, 0.35 * l, 0.3 * l, 0.2 * l, hint, ci); }
       ground(x1, z1, hint);
-      if (gravel) for (let i = 0, n = take(ax + 2, 330 * v * dig * lod * Q, dt); i < n; i++) { const f = R(), k = 0.35 + 0.55 * R(), up = (1 + 5.5 * R() * R()) * (0.4 + v), c = 0.55 + 0.6 * R(), big = R(); rocks.emit(T, x0 + (x1 - x0) * f + rs() * 0.15, y1 + 0.06, z0 + (z1 - z0) * f + rs() * 0.15, vx * k + rs() * 2.2 + fz * side * R() * 2.5, up, vz * k + rs() * 2.2 - fx * side * R() * 2.5, 1.6 + 1.6 * R(), g.y, g.x, g.z, 0.005 + 0.013 * big * big, 0.34 * c, 0.285 * c, 0.21 * c, 0.6 + 0.5 * R(), 0, R() * 997, 0.5 + 0.5 * R(), 0.05); }
+      if (gravel) for (let i = 0, n = take(ax + 2, 400 * dig * rate * rear, dt); i < n; i++) { const f = R(), k = 0.55 + 0.45 * R(), up = (1.1 + 5.5 * R() * R()) * (0.4 + v), c = 0.6 + 0.6 * R(), big = R(), o = R() * 3; rocks.emit(T, bx + mx * f + rs() * 0.15, y1 + 0.08, bz + mz * f + rs() * 0.15, vx * k + rs() * 2.2 + ax1 * o, up, vz * k + rs() * 2.2 + az1 * o, 1 + 1.1 * R(), g.y, g.x, g.z, 0.011 + 0.019 * big * big, 0.72 * c, 0.58 * c, 0.41 * c, 0.6 + 0.5 * R(), 0, R() * 997, 0.4 + 0.4 * R(), 0.05); }
       else {
-        for (let i = 0, n = take(ax + 2, 560 * v * dig * lod * Q, dt); i < n; i++) { const f = R(), k = 0.3 + 0.5 * R(), up = (0.8 + 4.5 * R() * R()) * (0.4 + v), c = 0.6 + 0.6 * R(); flakes.emit(T, x0 + (x1 - x0) * f + rs() * 0.15, y1 + 0.05, z0 + (z1 - z0) * f + rs() * 0.15, vx * k + rs() * 1.8, up, vz * k + rs() * 1.8, 1.3 + 1.6 * R(), g.y, g.x, g.z, 0.02 + 0.045 * R() * R(), 0.075 * c, 0.115 * c, 0.03 * c, 0.09 + 0.07 * R(), FLAKE.grass, R() * 997, 1.6 + R() * 1.6, 0.1); }
-        for (let i = 0, n = take(ax + 3, 230 * v * dig * lod * Q, dt); i < n; i++) { const k = 0.3 + 0.5 * R(), c = 0.6 + 0.6 * R(), b2 = R(); rocks.emit(T, x1 + rs() * 0.15, y1 + 0.05, z1 + rs() * 0.15, vx * k + rs() * 2, (0.8 + 5 * R() * R()) * (0.4 + v), vz * k + rs() * 2, 1.4 + 1.4 * R(), g.y, g.x, g.z, 0.006 + 0.016 * b2 * b2 * b2, 0.085 * c, 0.058 * c, 0.034 * c, 0.6 + 0.5 * R(), 0, R() * 997, 0.6, 0.02); }
+        for (let i = 0, n = take(ax + 2, (540 + 260 * tear) * rate * rear, dt); i < n; i++) { const f = R(), k = 0.62 + 0.38 * R(), up = (1.3 + 3.3 * R()) * (0.4 + 0.6 * v), c = 0.75 + 0.5 * R(), dry = R() < 0.6, o = 2.6 * R() * R(); flakes.emit(T, bx + mx * f + rs() * 0.2, y1 + 0.2 + 0.2 * R(), bz + mz * f + rs() * 0.2, vx * k + rs() * 1.6 + ax1 * o, up, vz * k + rs() * 1.6 + az1 * o, 0.6 + 0.6 * R(), g.y, g.x, g.z, 0.034 + 0.04 * R() * R(), (dry ? 0.4 : 0.15) * c, (dry ? 0.39 : 0.23) * c, (dry ? 0.19 : 0.06) * c, 0.17 + 0.17 * R(), FLAKE.grass, R() * 997, 0.5 + R() * 1.1, 0.1); }
+        for (let i = 0, n = take(ax + 3, (70 + 170 * tear) * rate * rear, dt); i < n; i++) { const k = 0.45 + 0.45 * R(), c = 0.7 + 0.6 * R(), b2 = R(); rocks.emit(T, bx + mx * R() + rs() * 0.15, y1 + 0.1, bz + mz * R() + rs() * 0.15, vx * k + rs() * 2 + ax1 * R() * 2, (1.6 + 4.5 * R() * R()) * (0.4 + 0.6 * v), vz * k + rs() * 2 + az1 * R() * 2, 1.2 + 1.2 * R(), g.y, g.x, g.z, 0.01 + (0.02 + 0.035 * tear) * b2 * b2 * b2, 0.15 * c, 0.105 * c, 0.062 * c, 0.6 + 0.5 * R(), 0, R() * 997, 0.6, 0.02); } // soil, and clods of turf once the wheel is ploughing
       }
     }
     if (lod > 0) {
@@ -100,6 +102,7 @@ export function createFx(ctx) {
       // physics reports floor strikes; a low simmer over known bumps keeps flat-out straights alive between them
       const bump = Math.sin(car.s * 0.043) * Math.sin(car.s * 0.0171 + 2) + 0.35 * Math.sin(car.s * 0.31); let hit = 0.45 * smoothstep(0.55, 1.05, bump) * smoothstep(60, 82, speed);
       const li = car.impacts; if (li) for (let i = 0; i < li.length; i++) if (li[i].kind === 'floor') hit = Math.max(hit, 0.35 + li[i].strength * 1.6); hit = Math.min(1, hit);
+      let paved = 0; for (let w = 0; w < 4; w++) { const u = car.wheels[w].surface; if (u === 'asphalt' || u === 'kerb') paved++; } if (paved < 3) hit = m.spark = 0; // titanium only strikes sparks from a hard surface
       m.spark += (hit - m.spark) * Math.min(1, dt * 18);
       if (m.spark > 0.06) {
         const n = take(ci * 24 + 16, 1500 * m.spark * lod * Q, dt), pulse = 0.5 + 0.5 * Math.sin(T * 61 + ci) * Math.sin(T * 23.7);
