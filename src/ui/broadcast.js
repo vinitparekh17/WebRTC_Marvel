@@ -42,8 +42,8 @@ export function createBroadcast({ root, track, view, game }) {
       const [f, b] = c.position < r.position ? [c, r] : [r, c], g = gapTo(b); row(f, A); row(b, B); put(gapN, Number.isFinite(g) ? g.toFixed(2) : ''); hist.push([race.time, g]); while (hist.length > 2 && race.time - hist[0][0] > 6) hist.shift();
       const d = hist.length > 8 ? g - hist[0][1] : 0, s = alongside(f, b) ? 'Side by side' : g < 0.25 ? 'Nose to tail' : d < -0.06 ? 'Closing' : d > 0.06 ? 'Pulling away' : 'Holding'; put(trend, s); trend.className = s === 'Closing' || s === 'Side by side' || s === 'Nose to tail' ? 'hot' : ''; battle.style.setProperty('--gap', Math.min(1, Math.max(0.06, g / 1.6)).toFixed(3));
     }
-    on(battle, 'show', fight && !winner); const T = c.timing || {}; on(lower, 'show', feat && lowerT > 0 && !fight);
-    put(fact, c.finished ? `Finished ${ord(c.position)}` : grid ? `Starts ${ord(c.position)}` : c.position === 1 ? 'Race leader' : `${ord(c.position)}, ${Number.isFinite(T.gapAhead) ? Math.abs(T.gapAhead).toFixed(1) : '-'} s behind ${race.order[c.position - 2]?.driver.short || ''}`);
+    on(battle, 'show', fight && !winner); on(lower, 'show', feat && lowerT > 0 && !fight);
+    if (feat) put(fact, feat.finished ? `Finished ${ord(feat.position)}` : grid ? `Starts ${ord(feat.position)}` : feat.position === 1 ? 'Race leader' : `${ord(feat.position)}, ${Number.isFinite(feat.timing?.gapAhead) ? Math.abs(feat.timing?.gapAhead).toFixed(1) : '-'} s behind ${race.order[feat.position - 2]?.driver.short || ''}`);
   }
   const names = (c) => c.driver.name.split(' ').pop();
   return {
