@@ -54,18 +54,18 @@ export function bakeGround(renderer, size, photos = true) {
     else if(l==4){ c=mix(vec3(.235,.178,.112),vec3(.36,.285,.19),x.z*.55+x.w*.5); c=mix(c,vec3(.5,.46,.4)*(.45+.55*fract(x.y*31.)),x.x); }
     else { c=mix(vec3(.050,.034,.020),mix(vec3(.13,.080,.042),vec3(.235,.155,.085),x.y),smoothstep(.02,.7,x.x)); c=mix(c,vec3(.10,.065,.04),x.w); c*=.65+.7*x.z; }
     return vec4(sqrt(clamp(c,0.,1.)),clamp(h,0.,1.)); }`);
-  // photographed detail laid into the same layers: each photo is levelled, then re-tinted to the painted layer's own average
-  const P = ['leafy_grass', 'withered_grass', 'gravelly_sand', 'rock_face_03', 'sparse_grass'].map((n) => photo(n)), use = photos && P.every(Boolean), pu = {}, pd = use ? P.map((p, i) => { pu['d' + i] = { value: p.diff }; pu['n' + i] = { value: p.nor }; return `uniform sampler2D d${i};`; }).join('') : '', pn = use ? P.map((p, i) => `uniform sampler2D n${i};`).join('') : '', pick = (k) => `vec3 ph(vec2 u,int l,float b){ if(l==0) return b<0.?texture(${k}0,u).rgb:textureLod(${k}0,u,b).rgb; if(l==1) return b<0.?texture(${k}1,u).rgb:textureLod(${k}1,u,b).rgb; if(l==2||l==4) return b<0.?texture(${k}2,l==4?u.yx+.37:u).rgb:textureLod(${k}2,l==4?u.yx+.37:u,b).rgb; if(l==3) return b<0.?texture(${k}3,u).rgb:textureLod(${k}3,u,b).rgb; return b<0.?texture(${k}4,u).rgb:textureLod(${k}4,u,b).rgb; }`;
-  if (use) { const gen = albedo; albedo = bakeLayers(renderer, size, 6, 'uniform sampler2DArray src;' + pd + pick('d') + /* glsl */`
-  vec4 bake(vec2 uv,int l){ vec4 g=texture(src,vec3(uv,float(l))); vec3 gl=g.rgb*g.rgb,ga=textureLod(src,vec3(uv,float(l)),20.).rgb; ga*=ga; vec3 W=vec3(.3,.5,.2),pa=ph(uv,l,20.),p=ph(uv,l,-1.)/pa; float lo=dot(ph(uv,l,5.5),W)/dot(pa,W),lv=l==3?.35:.75; p*=mix(1.,1./max(lo,.3),lv); float y=dot(p,W); p=max(vec3(0.),mix(vec3(y),p,l==0?.8:l==3?.75:.6)); float ct=l==4?.7:l==2?1.15:1.; p=pow(p,vec3(ct));
-    vec3 tint=l==3?mix(ga,pa*dot(ga,W)/dot(pa,W),.45):ga; vec3 c=mix(gl,tint*p*(l==0?1.12:1.),l==0?.72:l==2?.7:.86); float h=mix(g.a,clamp(.5+(y-1.)*.55,0.,1.),.7); return vec4(sqrt(clamp(c,0.,1.)),h); }`, { src: { value: gen }, ...Object.fromEntries(Object.entries(pu).filter((e) => e[0][0] === 'd')) }); gen.dispose(); }
-  const normal = bakeLayers(renderer, size, 6, (use ? pn + pick('n') : '') + 'uniform sampler2DArray src; uniform float px;\n' + /* glsl */`
+  // the rock layer takes photographed detail, levelled and re-tinted to the palette; side by side the painted blades, earth and sand looked better than their photos
+  const rock = photos ? photo('rock_face_03') : null, use = !!rock;
+  if (use) { const gen = albedo; albedo = bakeLayers(renderer, size, 6, 'uniform sampler2DArray src; uniform sampler2D ph;' + /* glsl */`
+  vec4 bake(vec2 uv,int l){ vec4 g=texture(src,vec3(uv,float(l))); if(l!=3) return g; vec3 gl=g.rgb*g.rgb,ga=textureLod(src,vec3(uv,3.),20.).rgb; ga*=ga; vec3 W=vec3(.3,.5,.2),pa=textureLod(ph,uv,20.).rgb,p=texture(ph,uv).rgb/pa; p*=mix(1.,1./max(dot(textureLod(ph,uv,5.5).rgb,W)/dot(pa,W),.3),.35); float y=dot(p,W); p=max(vec3(0.),mix(vec3(y),p,.75));
+    vec3 tint=mix(ga,pa*dot(ga,W)/dot(pa,W),.45); return vec4(sqrt(clamp(mix(gl,tint*p,.86),0.,1.)),mix(g.a,clamp(.5+(y-1.)*.55,0.,1.),.7)); }`, { src: { value: gen }, ph: { value: rock.diff } }); gen.dispose(); }
+  const normal = bakeLayers(renderer, size, 6, (use ? 'uniform sampler2D ph;' : '') + 'uniform sampler2DArray src; uniform float px;\n' + /* glsl */`
   vec4 bake(vec2 uv,int l){ float L=float(l),h=texture(src,vec3(uv,L)).a; vec2 e=vec2(px,0.);
     float k=l==3?9.:l==2?6.:l==4?3.:5.5;
     vec2 g=vec2(texture(src,vec3(uv+e.xy,L)).a-texture(src,vec3(uv-e.xy,L)).a,texture(src,vec3(uv+e.yx,L)).a-texture(src,vec3(uv-e.yx,L)).a)*k*${(size / 1024).toFixed(2)};
-    vec3 n=normalize(vec3(-g${use ? '*.35' : ''},1.)); ${use ? 'vec3 pn=ph(uv,l,-1.)*2.-1.; if(l==4) pn.xy=pn.yx; n=normalize(vec3(n.xy+pn.xy*(l==3?1.5:1.25),1.));' : ''} float avg=0.; for(int i=0;i<8;i++){ float a=float(i)*.785; avg+=texture(src,vec3(uv+vec2(cos(a),sin(a))*px*7.,L)).a; } float ao=clamp(1.-(avg/8.-h)*1.9,.25,1.);
-    float r=l==3?.86:l==4?.93:l==0?.80:.94; return vec4(n.xy*.5+.5,clamp(r-h*.08,0.,1.),ao); }`, { src: { value: albedo }, px: { value: 1 / size }, ...(use ? Object.fromEntries(Object.entries(pu).filter((e) => e[0][0] === 'n')) : {}) });
-  if (use) for (const p of P) { p.diff.dispose(); p.nor.dispose(); } // frees the GPU copies; three uploads again if anyone else draws with them
+    vec3 n=normalize(vec3(-g${use ? '*(l==3?.35:1.)' : ''},1.)); ${use ? 'if(l==3) n=normalize(vec3(n.xy+(texture(ph,uv).xy*2.-1.)*1.5,1.));' : ''} float avg=0.; for(int i=0;i<8;i++){ float a=float(i)*.785; avg+=texture(src,vec3(uv+vec2(cos(a),sin(a))*px*7.,L)).a; } float ao=clamp(1.-(avg/8.-h)*1.9,.25,1.);
+    float r=l==3?.86:l==4?.93:l==0?.80:.94; return vec4(n.xy*.5+.5,clamp(r-h*.08,0.,1.),ao); }`, { src: { value: albedo }, px: { value: 1 / size }, ...(use ? { ph: { value: rock.nor } } : {}) });
+  if (use) { rock.diff.dispose(); rock.nor.dispose(); } // frees the GPU copies; three uploads again if anyone else draws with them
   return { albedo, normal };
 }
 
