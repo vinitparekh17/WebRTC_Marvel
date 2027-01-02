@@ -8,9 +8,9 @@ export const DRS_PIVOT = [0, 0.960, -2.502];
 /** Loft an aerofoil. st(t) -> {x, y, z (leading edge), c chord, a pitch, r roll of the section normal in XY} over t in [-1, 1]. */
 function wing(b, ch, st, N, sec, reg, rows, o = {}) {
   const S = sec.length, pts = []; let L = 0; for (let i = 0; i <= N; i++) { const p = st((i / N) * 2 - 1, i / N); if (i) L += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y); p.l = L; pts.push(p); }
-  b.patch(ch, N + 1, S + 1, (i, j, v) => { const p = pts[i], q = sec[j % S], ca = Math.cos(p.a), sa = Math.sin(p.a), d = q[0] * p.c, h = q[1] * p.c, up = d * sa + h * ca, nx = Math.sin(p.r || 0), ny = Math.cos(p.r || 0); v.x = p.x + nx * up; v.y = p.y + ny * up; v.z = p.z - d * ca + h * sa;
+  b.patch(ch, N + 1, S + 1, (i, j, v) => { const p = pts[i], q = sec[j % S], ca = Math.cos(p.a), sa = Math.sin(p.a), d = q[0] * p.c, h = q[1] * p.c * (p.th ?? 1), up = d * sa + h * ca, nx = Math.sin(p.r || 0), ny = Math.cos(p.r || 0); v.x = p.x + nx * up; v.y = p.y + ny * up; v.z = p.z - d * ca + h * sa;
     if (reg) { const top = j <= S / 2, w = Math.min(1, q[0]); uvIn(v, reg, reg.w / 2 - (L / 2 - p.l) * (o.us || 1), top ? rows[0] + (1 - w) * rows[1] : rows[2] + w * rows[3]); } }, o);
-  for (const e of [0, N]) { const p = pts[e]; b.patch(ch, 2, S + 1, (i, j, v) => { const q = i ? sec[j % S] : [0.4, 0], ca = Math.cos(p.a), sa = Math.sin(p.a), d = q[0] * p.c, h = q[1] * p.c, up = d * sa + h * ca; v.x = p.x + Math.sin(p.r || 0) * up; v.y = p.y + Math.cos(p.r || 0) * up; v.z = p.z - d * ca + h * sa; if (reg) swatch(3)(v); }, { ...o, face: [e ? 1 : -1, p.r ? -1 : 0, 0] }); }
+  for (const e of [0, N]) { const p = pts[e]; b.patch(ch, 2, S + 1, (i, j, v) => { const q = i ? sec[j % S] : [0.4, 0], ca = Math.cos(p.a), sa = Math.sin(p.a), d = q[0] * p.c, h = q[1] * p.c * (p.th ?? 1), up = d * sa + h * ca; v.x = p.x + Math.sin(p.r || 0) * up; v.y = p.y + Math.cos(p.r || 0) * up; v.z = p.z - d * ca + h * sa; if (reg) swatch(3)(v); }, { ...o, face: [e ? 1 : -1, p.r ? -1 : 0, 0] }); }
 }
 
 export function buildAero(b, q) {
@@ -30,9 +30,10 @@ export function buildAero(b, q) {
     b.sweep('carbon', [[0.066, 0.10, 2.74], [0.066, 0.15, 2.73], [0.066, 0.2, 2.72]], strut(I(12, 6)), () => [0.15, 0.022], { s, up: [1, 0, 0], cap: 0 });
   });
   /* endplates: outwashing curved plate with rolled foot and dive plane */
-  mirrorX((s) => { const zf = 2.70, zr = 2.165, n = I(16, 6), m = I(8, 4), top = curve([[0, 0.125], [0.12, 0.165], [0.4, 0.25], [0.7, 0.325], [0.92, 0.352], [1, 0.335]]), bot = curve([[0, 0.085], [0.1, 0.055], [0.5, 0.048], [0.85, 0.055], [1, 0.085]]);
+  mirrorX((s) => { const zf = 2.70, zr = 2.165, n = I(22, 6), m = I(8, 4), top = curve([[0, 0.125], [0.12, 0.165], [0.4, 0.25], [0.7, 0.325], [0.92, 0.352], [1, 0.335]]), bot = curve([[0, 0.085], [0.1, 0.055], [0.5, 0.048], [0.85, 0.055], [1, 0.085]]);
     const X = (t, k) => 0.915 + 0.062 * Math.pow(t, 1.7) - 0.022 * smooth(0.45, 1, k) + 0.012 * Math.sin(k * Math.PI);
-    for (const f of [1, -1]) b.patch('paint', n + 1, m + 1, (i, j, o) => { const t = i / n, k = j / m; o.x = X(t, k) + (f * 0.0032) * (i && i < n && j && j < m ? 1 : 0.25); o.y = lerp(bot(t), top(t), k); o.z = lerp(zf, zr, t) - 0.05 * k * (1 - t) ; const w = (zf - o.z) * 1.35; const L = s * f > 0; uvIn(o, L ? REG.fepL : REG.fepR, L ? w : 0.78 - w, 0.33 - (o.y - 0.03)); }, { ...P, s, face: [f, 0, 0] });
+    const Tn = (i) => lerp(i / n, 0.5 - 0.5 * Math.cos(Math.PI * i / n), 0.55); // more points where the outline turns
+    for (const f of [1, -1]) b.patch('paint', n + 1, m + 1, (i, j, o) => { const t = Tn(i), k = j / m; o.x = X(t, k) + (f * 0.0032) * (i && i < n && j && j < m ? 1 : 0.25); o.y = lerp(bot(t), top(t), k); o.z = lerp(zf, zr, t) - 0.05 * k * (1 - t) ; const w = (zf - o.z) * 1.35; const L = s * f > 0; uvIn(o, L ? REG.fepL : REG.fepR, L ? w : 0.78 - w, 0.33 - (o.y - 0.03)); }, { ...P, s, face: [f, 0, 0] });
     if (!mid) return;
     // foot: outward rolled lip
     b.patch('carbon', n + 1, 9, (i, j, o) => { const t = i / n, a = (j / 8) * Math.PI * 2, w = 0.022 * Math.sin(Math.PI * clamp(t * 0.93 + 0.05)) ** 0.5; o.x = X(t, 0) + w * (0.75 + Math.cos(a)); o.y = bot(t) + Math.sin(a) * 0.003 + 0.012 * (0.6 + Math.cos(a)) ** 2 * (w / 0.022) * 0.4; o.z = lerp(zf, zr, t); }, { s });
@@ -42,7 +43,8 @@ export function buildAero(b, q) {
 
   /* ---- rear wing ---- */
   const R = 0.105, xf = 0.408, yM = 0.832, zM = -2.115, flat = xf, arc = (R * Math.PI) / 2, down = 0.05, tot = flat + arc + down, secM = aerofoil(I(18, 8) & ~1, 0.10, 0.10);
-  wing(b, 'paint', (t) => { const s = Math.sign(t), d = Math.abs(t) * tot; let x, y, r = 0; if (d < flat) { x = d; y = yM - 0.02 * Math.cos(Math.min(1, d / flat) * Math.PI / 2) ** 2; } else if (d < flat + arc) { r = (d - flat) / R; x = xf + Math.sin(r) * R; y = yM - R + Math.cos(r) * R; } else { r = Math.PI / 2; x = xf + R; y = yM - R - (d - flat - arc); } const k = smooth(flat * 0.8, flat + arc, d); return { x: x * s, y, z: zM + 0.02 * k, c: lerp(0.275, 0.40, k), a: lerp(9, 0, k) * DEG, r: r * s }; }, I(40, 14) & ~1, secM, REG.rw, [0.005, 0.3, 0.31, 0.2], P);
+  wing(b, 'paint', (t) => { const s = Math.sign(t), d = Math.abs(t) * tot; let x, y, r = 0; if (d < flat) { x = d; y = yM - 0.02 * Math.cos(Math.min(1, d / flat) * Math.PI / 2) ** 2; } else if (d < flat + arc) { r = (d - flat) / R; x = xf + Math.sin(r) * R; y = yM - R + Math.cos(r) * R; } else { r = Math.PI / 2; x = xf + R; y = yM - R - (d - flat - arc); } const k = smooth(flat * 0.8, flat + arc, d); const e = smooth(flat + arc * 0.35, flat + arc, d); return { x: (x - 0.004 * e) * s, y, z: zM + 0.012 * k, th: lerp(1, 0.06, e), c: lerp(0.275, 0.385, k), // thins out and ends inside the endplate
+    a: lerp(9, 0, k) * DEG, r: r * s }; }, I(40, 14) & ~1, secM, REG.rw, [0.005, 0.3, 0.31, 0.2], { ...P, us: 0.9 });
   // flap, on the DRS bone
   wing(b, 'paint', (t) => { const e = smooth(0.86, 1, Math.abs(t)); return { x: t * 0.492, y: 0.872 - 0.012 * e, z: -2.370, c: 0.164, a: (35 - 4 * e) * DEG }; }, I(10, 4) & ~1, aerofoil(I(16, 6) & ~1, 0.095, 0.065), REG.rw, [0.515, 0.17, 0.69, 0.155], { ...P, bone: 13 });
   // gurney

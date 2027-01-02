@@ -60,7 +60,7 @@ function inject(mat, kind, U) {
     const nrm = {
       paint: `hN0=normal; { mat3 F=hFrame(-vViewPosition,normal,vMapUv); vec2 d=(pn.rg-.502)*2.; normal=normalize(F*vec3(d,1.)); hN0=normal;
         vec2 cu=cuv(); mat3 K=hFrame(-vViewPosition,normal,cu); vec2 cd=(hC.rg-.5)*.75*hM; normal=normalize(K*vec3(cd,1.));
-        float px=length(fwidth(vRest)); vec3 cell=floor(vRest*vec3(1050.)); vec3 fl=vec3(h31(cell),h31(cell+17.),h31(cell+41.))-.5; normal=normalize(normal+fl*.075*(1.-hM)*smoothstep(.0013,.0003,px)); }`,
+        float px=length(fwidth(vRest)); vec3 cell=floor(vRest*vec3(1050.)); vec3 fl=vec3(h31(cell),h31(cell+17.),h31(cell+41.))-.5; normal=normalize(normal+fl*.075*(1.-hM)*smoothstep(.0013,.0003,px)*smoothstep(.7,1.8,length(vViewPosition))); }`,
       carbon: `hN0=normal; { vec2 cu=cuv(); mat3 K=hFrame(-vViewPosition,normal,cu); normal=normalize(K*vec3((hC.rg-.5)*.80,1.)); }`,
       misc: `if(gid==8||gid==9) normal=normalize(mix(normal,normalize(vAx),vBl*.97));
         if(gid==25){ vec3 ux=normalize(vAx), uy=normalize(cross(normal,ux)); uy*=sign(dot(uy,(viewMatrix*vec4(0.,1.,0.,0.)).xyz)); vec2 m=vec2(vRest.x-sign(vRest.x)*.6,vRest.y-.755); normal=normalize(normal+ux*m.x*2.6+uy*m.y*5.5); } // convex glass

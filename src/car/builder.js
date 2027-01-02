@@ -137,7 +137,10 @@ export class Builder {
         for (const d of D) { const w = d[0] * X + d[1] * Y + d[2] * Z; if (w < 0.12) continue; W += w; let hit = 0;
           for (let t = 0.4; t < 11; t += t < 4 ? 0.9 : 1.5) { const yy = y + d[1] * t * cs; if (yy < 0) { hit = Math.max(hit, 0.55 * (1 - t / 14)); break; } const xi = ((x + d[0] * t * cs - ox) / cs) | 0, yi = ((yy - oy) / cs) | 0, zi = ((z + d[2] * t * cs - oz) / cs) | 0; if (xi < 0 || yi < 0 || zi < 0 || xi >= nx || yi >= ny || zi >= nz) break; if (G[(zi * ny + yi) * nx + xi]) { hit = 1 - (t / 11) * 0.85; break; } }
           s += w * (1 - hit); }
-        ao[i] = W ? clamp(s / W * 1.12, 0.04, 1) : 1; } }
+        ao[i] = W ? clamp(s / W * 1.12, 0.04, 1) : 1; }
+      // wheels turn, so what is baked into them has to be the same all the way round
+      const M = new Map(), key = (i) => { const w = c.si[i * 4]; if (w < 5 || w > 8) return 0; const z = w < 7 ? 1.75 : -1.75; return `${w},${Math.round(c.pos[i * 3] * 2e3)},${Math.round(Math.hypot(c.pos[i * 3 + 1] - 0.36, c.pos[i * 3 + 2] - z) * 2e3)},${Math.round(c.nor[i * 3] * 4)}`; };
+      for (let i = 0; i < c.n; i++) { const q = key(i); if (q) { const e = M.get(q) || M.set(q, [0, 0]).get(q); e[0] += ao[i]; e[1]++; } } for (let i = 0; i < c.n; i++) { const q = key(i); if (q) { const e = M.get(q); ao[i] = e[0] / e[1]; } } }
   }
   geometry(name) {
     const c = this.ch[name], g = new THREE.BufferGeometry(); if (!c) return null;

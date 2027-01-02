@@ -40,7 +40,7 @@ export function buildBody(b, q) {
   /* tub: two sheets, forward closed part and trimmed cockpit part */
   const zs = rowsZ([[2.8719, 2], [2.869, 3], [2.86, 3], [2.83, 3], [2.77, 5], [2.1, 10], [1.2, 9], [CK[0], 0]], q); 
   const TC = I(15, 6), seam = (v, s) => { const n = tub.normal(CK[0], v); n.x *= s; return n; }; b.patch('paint', ...full(tub, TC)(REG.tub, zs), { ...P, ref: 1, nrm: (i, j) => i === zs.length - 1 ? seam(Math.abs(j - TC) / TC, j < TC ? -1 : 1) : null });
-  const zc = rowsZ([[CK[0], 9], [0.6, 7], [0.4, 9], [-0.2, 5], [-0.5, 0]], q), v0 = (z) => tub.vAtX(z, openHalf(z));
+  const zc = rowsZ([[CK[0], 9], [0.6, 7], [0.4, 9], [-0.2, 3], [-0.5, 0]], q), v0 = (z) => tub.vAtX(z, openHalf(z));
   mirrorX((s) => { const C = TC; b.patch('paint', zc.length, C + 1, (i, j, o) => { const z = zc[i], a = v0(z), t = j / C, v = lerp(a, 1, lerp(t, t * (0.75 + 0.25 * t), smooth(CK[0], CK[0] - 0.15, z))), p = tub.at(z, v); o.x = p[0]; o.y = p[1]; o.z = z; uvSkin(o, REG.tub, z, tub.girth(v) * s); }, { ...P, s, face: [1, 0.3, 0], nrm: (i, j) => i ? null : seam(j / C, s) });
     /* cockpit rim: rounded coaming and inner wall */
     const zr = rowsZ([[CK[0], 8], [0.6, 6], [0.4, 8], [CK[1] + 0.02, 0]], q);
@@ -48,10 +48,11 @@ export function buildBody(b, q) {
   });
   /* rear skin: engine cover sheet */
   const zb = rowsZ([[ZA, 13], [-1.1, 12], [-1.9, 6], [-2.262, 0]], q);
-  b.patch('paint', ...full(body, I(21, 10))(REG.body, zb), { ...P });
+  const BC = I(21, 10); b.patch('paint', ...full(body, BC)(REG.body, zb), { ...P, nrm: (i, j) => { if (i || j === BC) return null; const N = body.normal(ZA, Math.abs(j - BC) / BC); if (j < BC) N.x = -N.x; return N; } });
   /* rear skin: sidepod sheet ahead of the cover, trimmed inside the tub flank */
   const zp = rowsZ([[ZF, 4], [0.48, 10], [ZA, 0]], q), vIn = (z) => body.vAtX(z, 0.33);
-  mirrorX((s) => { const C = I(23, 8); b.patch('paint', zp.length, C + 1, (i, j, o) => { const z = zp[i], v = lerp(vIn(z), 1, j / C), p = body.at(z, v); o.x = p[0]; o.y = p[1]; o.z = p[2]; uvSkin(o, REG.body, z, body.girth(v) * s); }, { ...P, s, face: [1, 0.35, 0] });
+  zp.push(ZA - 0.02); // tucked under the cover, so the joint between the two sheets cannot open
+  mirrorX((s) => { const C = I(23, 8); b.patch('paint', zp.length, C + 1, (i, j, o) => { const z = zp[i], v = lerp(vIn(z), 1, j / C), p = body.at(z, v), N = i > zp.length - 3 ? body.normal(z, v) : 0, h = i === zp.length - 1 ? -0.004 : -0.0004; o.x = p[0] + (N ? N.x * h : 0); o.y = p[1] + (N ? N.y * h : 0); o.z = p[2]; uvSkin(o, REG.body, z, body.girth(v) * s); }, { ...P, s, face: [1, 0.35, 0], nrm: (i, j) => { if (i < zp.length - 2) return null; const N = body.normal(ZA, lerp(vIn(ZA), 1, j / C)); N.x *= s; return N; } });
     /* letterbox inlet */
     const v1 = body.vAtX(ZF, 0.385); let v2 = v1; while (v2 < 1 && !(body.raw(ZF, v2)[1] < 0.42 && body.raw(ZF, v2)[0] < 0.47)) v2 += 0.004;
     const loop = [], n = I(34, 10); for (let i = 0; i <= n; i++) { const p = body.at(ZF, lerp(v1, v2, i / n)); loop.push([p[0] * s, p[1], p[2]]); }
