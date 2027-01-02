@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { TONEMAP } from './chunks.js';
 import { SUN_DIR } from './atmosphere.js';
-export const MAX_CARS = 8;
+export const MAX_CARS = 12;
 
 const VERT = 'varying vec2 vUv; void main(){ vUv=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }';
 const COMMON = /* glsl */`
@@ -41,7 +41,14 @@ const AOB = COMMON + /* glsl */`
 uniform sampler2D tAO; uniform vec2 aoTexel; uniform mat4 invView,carInv[${MAX_CARS}]; uniform int cars; uniform float aoOn;
 void main(){ // half res: denoised AO x soft contact occlusion under every car
   vec2 u=snap(vUv); float z=zAt(u),ao=1.,occ=1.;
-  if(aoOn>.5){ float w=0.,s=0.; for(int y=0;y<4;y++)for(int x=0;x<4;x++){ vec2 uv=vUv+(vec2(x,y)-1.5)*aoTexel; float k=max(1e-3,1.-abs(zAt(uv)-z)/(z*.025+.03)); s+=textureLod(tAO,uv,0.).r*k; w+=k; } ao=s/w; }
+  if(aoOn>.5){ float w=0.,s=0.; for(int y=0;y<4;y++)for(int x=0;x<4;x++){ vec2 uv=vUv+(vec2(x,y)-1.5)*aoTexel; float k=max(1e-3,1.-abs(zAt(uv)-z)/(z*.025+.03)); float a=textureLod(tAO,uv,0.).r;
+  #ifndef SHOWBAD
+  if(!(a>=0.&&a<=1.01)) continue;
+  #endif
+  s+=a*k; w+=k; } ao=s/w; }
+  #ifndef SHOWBAD
+  if(!(ao>=0.&&ao<=1.01)) ao=1.; /* a one-pixel blade can have no normal: that is no reason to paint it black */
+  #endif
   if(z<400.){ vec3 P=mat3(invView)*vpos(u,z); for(int i=0;i<${MAX_CARS};i++){ if(i>=cars) break; vec3 l=(carInv[i]*vec4(P,1.)).xyz; if(dot(l,l)>30.) continue; vec2 e=max(abs(l.xz-vec2(0.,.05))-vec2(.62,2.1),0.); occ*=1.-.62*exp(-dot(e,e)*3.2)*smoothstep(.16,.02,abs(l.y)); } }
   gl_FragColor=vec4(ao*occ,z,0.,1.);
 }`;
@@ -50,7 +57,7 @@ uniform sampler2D tColor; uniform mat4 invView,prevVP,carInv[${MAX_CARS}],carPre
 float tag(vec2 o){ return textureLod(tColor,vUv+o*proj.zw,0.).a; } // car paint is tagged with alpha 0 (chunks.js)
 void main(){ // full res, so silhouettes are exact. xy = motion since the last draw (uv), z = class: 0 scenery, 1 featured car (always sharp), 2 other car, 3 scenery touching a car's edge, w = depth
   float d=textureLod(tDepth,vUv,0.).r,z=viewZ(d),k=0.; vec3 P=mat3(invView)*vpos(vUv,min(z,nf.y*.98)),Q=P; // camera-relative world position
-  if(z<400.&&cars>0){ float a=tag(vec2(0.)); bool hit=false;
+  if(z<480.&&cars>0){ float a=tag(vec2(0.)); bool hit=false;
     if(a<.97) for(int i=0;i<${MAX_CARS};i++){ if(i>=cars) break; vec3 l=(carInv[i]*vec4(P,1.)).xyz; if(abs(l.x)<1.25&&abs(l.z-.1)<3.3&&abs(l.y-.5)<1.1){ Q=(carPrev[i]*vec4(l,1.)).xyz; k=i<sharpCars?1.:2.; hit=true; break; } }
     if(!hit&&min(min(tag(vec2(1,0)),tag(vec2(-1,0))),min(tag(vec2(0,1)),tag(vec2(0,-1))))<.5) k=3.; }
   vec4 c=prevVP*vec4(Q+camDelta,1.); gl_FragColor=vec4(c.w>.05?vUv-(c.xy/c.w*.5+.5):vec2(0.),k,z);
@@ -63,12 +70,15 @@ vec3 hist(vec2 uv){ // 5-tap Catmull-Rom keeps the picture crisp after many repr
   vec2 p=uv/proj.zw,c=floor(p-.5)+.5,f=p-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w=w1+w2,a=(c-1.)*proj.zw,b=(c+2.)*proj.zw,m=(c+w2/w)*proj.zw;
   vec4 s=vec4(enc(textureLod(tHist,vec2(m.x,a.y),0.).rgb),1.)*w.x*w0.y+vec4(enc(textureLod(tHist,vec2(a.x,m.y),0.).rgb),1.)*w0.x*w.y+vec4(enc(textureLod(tHist,m,0.).rgb),1.)*w.x*w.y+vec4(enc(textureLod(tHist,vec2(b.x,m.y),0.).rgb),1.)*w3.x*w.y+vec4(enc(textureLod(tHist,vec2(m.x,b.y),0.).rgb),1.)*w.x*w3.y; return s.rgb/s.a; }
 void main(){
-  vec3 m=vec3(0.),q=vec3(0.),c=vec3(0.),lo=vec3(9.),hi=vec3(-9.); for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ vec3 s=enc(textureLod(tColor,vUv+vec2(x,y)*proj.zw,0.).rgb); if(x==0&&y==0) c=s; m+=s; q+=s*s; lo=min(lo,s); hi=max(hi,s); }
+  vec3 m=vec3(0.),q=vec3(0.),c=vec3(0.),lo=vec3(9.),hi=vec3(-9.); float cnt=0.,rim=9.,r0=9.; bool good=true; for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ vec3 t=textureLod(tColor,vUv+vec2(x,y)*proj.zw,0.).rgb; bool ok=!(any(isnan(t))||any(isinf(t))); if(x==0&&y==0) good=ok; if(!ok) continue; vec3 s=enc(t); if(x==0&&y==0) c=s; else if(s.x<r0){ rim=r0; r0=s.x; } else rim=min(rim,s.x); cnt+=1.; m+=s; q+=s*s; lo=min(lo,s); hi=max(hi,s); } if(cnt<.5){ gl_FragColor=vec4(0.,0.,0.,1.); return; } m/=cnt; q/=cnt; if(!good) c=m; if(c.x<rim*.55&&good){ m-=c/cnt; q-=c*c/cnt; m*=cnt/(cnt-1.); q*=cnt/(cnt-1.); c*=rim/max(c.x,1e-4); if(c.x<=0.||rim<1e-4||c.x>rim*1.01) c=m; lo.x=max(lo.x,rim); } /* darker than seven of its eight neighbours (they come in pairs too): a broken blade edge, not detail */ /* one broken sample is filled from its neighbours instead of turning black */
+  #ifdef SHOWBAD
+  if(!good){ gl_FragColor=vec4(9.,0.,9.,1.); return; }
+  #endif
   if(mode<.5){ gl_FragColor=vec4(dec(c),1.); return; }
   vec2 v; float cls=0.; if(mode<1.5){ ivec2 b=ivec2(vUv*gSize),e=ivec2(gSize)-1; float n=1e9; for(int k=0;k<5;k++){ vec4 g=texelFetch(tG,clamp(b+(k==0?ivec2(0):k==1?ivec2(1,0):k==2?ivec2(-1,0):k==3?ivec2(0,1):ivec2(0,-1)),ivec2(0),e),0); if(g.w<n){ n=g.w; v=g.xy; cls=g.z; } } } // nearest neighbour's motion: silhouettes carry the object, not the background
   else { vec2 u=snap(vUv); vec4 h=holdVP*vec4(mat3(invView)*vpos(u,min(zAt(u),nf.y*.98))+holdDelta,1.); v=u-(h.xy/h.w*.5+.5); }
   vec2 uv=vUv-v; if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))){ gl_FragColor=vec4(dec(c),1.); return; }
-  m/=9.; vec3 sd=sqrt(max(q/9.-m*m,0.))*1.25+.002,h=hist(uv),d=h-m; vec3 r=abs(d)/sd; float k=max(r.x,max(r.y,r.z)); if(k>1.) h=m+d/k; h=clamp(h,min(lo,c),max(hi,c));
+  vec3 sd=sqrt(max(q-m*m,0.))*1.25+.002,h=hist(uv),d=h-m; vec3 r=abs(d)/sd; float k=max(r.x,max(r.y,r.z)); if(k>1.) h=m+d/k; h=clamp(h,min(lo,c),max(hi,c));
   float sp=length(v/proj.zw); gl_FragColor=vec4(dec(mix(h,c,max(mix(.1,.22,smoothstep(2.,40.,sp)),cls>.5?.17:0.))),1.);
 }`;
 const LENS = COMMON + /* glsl */`
@@ -76,7 +86,7 @@ uniform sampler2D tColor,tG; uniform vec2 gSize; uniform vec3 dof; uniform float
 uniform sampler2D tAB; uniform vec2 abSize; uniform float dofR;
 vec4 gb(vec2 uv){ return texelFetch(tG,clamp(ivec2(uv*gSize),ivec2(0),ivec2(gSize)-1),0); }
 float abAt(vec2 uv){ return texelFetch(tAB,clamp(ivec2(uv*abSize),ivec2(0),ivec2(abSize)-1),0).r; }
-vec2 streak(vec4 g){ if(g.z>.5&&g.z<1.5) return vec2(0.); vec2 v=g.xy*shutter/proj.zw*(g.z>1.5&&g.z<2.5?.5:1.); float L=length(v); return v*min(1.,.026/proj.w/max(L,1e-4)); } // pixels, at most 2.6% of the height
+vec2 streak(vec4 g){ if(g.z>.5&&g.z<1.5) return vec2(0.); float far=smoothstep(35.,120.,g.w); vec2 v=g.xy*shutter/proj.zw*(g.z>1.5&&g.z<2.5?.5:mix(1.,.62,far)); float L=length(v); return v*min(1.,mix(.042,.026,far)/proj.w/max(L,1e-4)); } // pixels: at most 4.2% of the height on the road and verges, 2.6% on far boards so they stay readable
 vec3 safe(vec3 c){ return any(isnan(c))||any(isinf(c))?vec3(0.):clamp(c,0.,3000.); } // one bad pixel from any material must not poison the bloom pyramid
 float coc(float z){ return min(dof.y,dof.x*max(0.,abs(1./dof.z-1./z)-dofR/(dof.z*dof.z))*(z>dof.z?1.:.35)); } // dofR metres either side of the subject are fully sharp
 vec3 shade(vec3 c,float ao){ float l=dot(c,vec3(.2126,.7152,.0722)); ao=mix(ao,1.,.4*smoothstep(.15,1.2,l)); vec3 t=clamp(c/(l+.02),0.,2.)*.12; return c*mix(vec3(ao),vec3(1.),t*(1.-ao)); } // sunlit surfaces keep most of their light; tinted bounce in the creases
@@ -84,6 +94,9 @@ void main(){
   vec3 c=safe(textureLod(tColor,vUv,0.).rgb); float z=zAt(vUv);
   vec4 g=gb(vUv); vec2 f=vUv*abSize-.5,b=floor(f); ivec2 m=ivec2(abSize)-1; // depth-aware AO out of the 4 half-res neighbours keeps silhouettes clean
   float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tAB,clamp(ivec2(b)+o,ivec2(0),m),0); vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-4,1.-abs(s.g-z)/z*30.); ao+=s.r*w; wa+=w; } ao/=wa;
+  #ifdef SHOWBAD
+  if(!(ao>=0.&&ao<=1.01)){ gl_FragColor=vec4(9.,0.,9.,0.); return; }
+  #endif
   c=shade(c,ao); float soft=0.;
   #if TAPS > 0
   vec2 v=streak(g); float C=dof.x>0.&&!(g.z>.5&&g.z<1.5)?coc(z):0.,len=length(v);
@@ -135,7 +148,7 @@ vec3 aa(vec2 uv,out float edge){ // FXAA 3.11 quality, 9 search steps
   float A=H?uv.x-a.x:uv.y-a.y,B=H?b.x-uv.x:b.y-uv.y,D=min(A,B),off=-D/(A+B)+.5; bool ok=((A<B?da:db)<0.)!=(m<la); off=ok?off:0.;
   float av=(2.*(n+s+e+w)+nw+ne+sw+se)/12.,q=clamp(abs(av-m)/r,0.,1.); q=(-2.*q+3.)*q*q; off=max(off,q*q*.6); if(H) uv.y+=off*st; else uv.x+=off*st; return textureLod(t,uv,0.).rgb; }
 void main(){ float e,soft=textureLod(tSoft,vUv,0.).a; vec3 c=aa(vUv,e); vec3 n=textureLod(t,vUv+vec2(0,px.y),0.).rgb,s=textureLod(t,vUv-vec2(0,px.y),0.).rgb,r=textureLod(t,vUv+vec2(px.x,0),0.).rgb,l=textureLod(t,vUv-vec2(px.x,0),0.).rgb;
-  vec3 hi=max(max(n,s),max(r,l)),lo=min(min(n,s),min(r,l)); if(soft>.02){ vec3 d=textureLod(t,vUv+px*1.5*vec2(1,1),0.).rgb+textureLod(t,vUv+px*1.5*vec2(-1,1),0.).rgb+textureLod(t,vUv+px*1.5*vec2(1,-1),0.).rgb+textureLod(t,vUv-px*1.5,0.).rgb; float sa=min(min(textureLod(tSoft,vUv+vec2(px.x*2.,0),0.).a,textureLod(tSoft,vUv-vec2(px.x*2.,0),0.).a),min(textureLod(tSoft,vUv+vec2(0,px.y*2.),0.).a,textureLod(tSoft,vUv-vec2(0,px.y*2.),0.).a)); c=mix(c,(c*2.+(n+s+r+l)*1.5+d)/12.,min(soft,sa)); } /* blurred areas: average the sampling noise away, never across a sharp subject's edge */ c=clamp(c+(c-(n+s+r+l)*.25)*sharp*(1.-e*.8)*(1.-soft),min(lo,c),max(hi,c)); // contrast-limited sharpening
+  vec3 hi=max(max(n,s),max(r,l)),lo=min(min(n,s),min(r,l)); if(soft>.02){ vec3 d=textureLod(t,vUv+px*1.5*vec2(1,1),0.).rgb+textureLod(t,vUv+px*1.5*vec2(-1,1),0.).rgb+textureLod(t,vUv+px*1.5*vec2(1,-1),0.).rgb+textureLod(t,vUv-px*1.5,0.).rgb; float sa=min(min(textureLod(tSoft,vUv+vec2(px.x*2.,0),0.).a,textureLod(tSoft,vUv-vec2(px.x*2.,0),0.).a),min(textureLod(tSoft,vUv+vec2(0,px.y*2.),0.).a,textureLod(tSoft,vUv-vec2(0,px.y*2.),0.).a)); c=mix(c,(c*2.+(n+s+r+l)*1.5+d)/12.,min(soft,sa)*.45); } /* blurred areas: average the sampling noise away, never across a sharp subject's edge */ c=clamp(c+(c-(n+s+r+l)*.25)*sharp*(1.-e*.8)*(1.-soft),min(lo,c),max(hi,c)); // contrast-limited sharpening
   vec2 q=gl_FragCoord.xy+seed*vec2(17.13,31.7); float z=fract(sin(dot(q,vec2(12.9898,78.233)))*43758.5453)+fract(sin(dot(q,vec2(39.346,11.135)))*24634.6345)-1.; c+=z*(grain*(1.-abs(dot(c,vec3(.333))*2.-.9))+1./255.);
   gl_FragColor=vec4(c,1.); }`;
 
@@ -157,7 +170,7 @@ export function createPost({ renderer, quality, sunIrradiance }) {
   const half = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
   // Render targets are pooled by size, because PC panes and phone pictures of different shapes alternate every frame and must never reallocate.
   const pool = []; let w = 0, h = 0, tick = 0, sceneRT, aoRT, abRT, gRT, lensRT, ldrRT, levels;
-  const debug = { mode: null }; /* tools: mode 0 switches the temporal history off */
+  const debug = { mode: null, noBlur: false, noAO: false, showBad(on) { for (const m of [taa, aob, lens]) { on ? m.defines.SHOWBAD = 1 : delete m.defines.SHOWBAD; m.needsUpdate = true; } } }; /* tools: mode 0 switches the temporal history off */
   const makeTargets = (W, H) => {
     const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2), sc = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: Q > 1 ? 4 : 2, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); sc.depthTexture = new THREE.DepthTexture(W, H, THREE.UnsignedIntType); sc.depthTexture.minFilter = sc.depthTexture.magFilter = THREE.NearestFilter;
     const t = { w: W, h: H, used: 0, sc, ao: new THREE.WebGLRenderTarget(hw, hh, { format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), ab: new THREE.WebGLRenderTarget(hw, hh, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), g: new THREE.WebGLRenderTarget(W, H, { ...half, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), lens: new THREE.WebGLRenderTarget(W, H, half), ldr: new THREE.WebGLRenderTarget(W, H, { depthBuffer: false }), lv: [] };
@@ -180,6 +193,8 @@ export function createPost({ renderer, quality, sunIrradiance }) {
     const now = past.b; past.b = past.a; past.a = now;
     const l = lens.uniforms; l.tColor.value = now.texture; l.tG.value = gRT.texture; l.gSize.value.set(gRT.width, gRT.height); l.tAB.value = abRT.texture; l.abSize.value.set(abRT.width, abRT.height); l.dofR.value = focus?.range || 5;
     if (Q > 1 && focus) l.dof.value.set((focus.aperture || 0) / ty, 0.007, Math.max(1, focus.distance)); else l.dof.value.x = 0;
+    aoOn.value = Q > 0 && !debug.noAO ? 1 : 0;
+    if (debug.noBlur) { shutter.value = 0; l.dof.value.x = 0; }
     pass(lens, lensRT);
     let src = lensRT; for (let i = 0; i < levels.length; i++) { down.uniforms.t.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); down.uniforms.first.value = i ? 0 : 1; pass(down, levels[i]); src = levels[i]; }
     for (let i = levels.length - 1; i > 0; i--) { up.uniforms.t.value = levels[i].texture; up.uniforms.px.value.set(1 / levels[i].width, 1 / levels[i].height); up.uniforms.gain.value = 0.72; pass(up, levels[i - 1]); }

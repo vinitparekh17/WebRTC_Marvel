@@ -2,7 +2,7 @@
 // Cars are treated as rigid bodies. Tools draw one instant repeatedly or skip drawing altogether; both cases keep a true one-step blur.
 import * as THREE from 'three';
 import { MAX_CARS } from './post.js';
-const SHUTTER = 1 / 150; // seconds the virtual shutter stays open (soft-edged, so it reads like a 1/230 box): speed without losing the lettering
+const SHUTTER = 1 / 100; // seconds the virtual shutter stays open (soft-edged, so it reads like a 1/150 box)
 const manual = typeof location !== 'undefined' && new URLSearchParams(location.search).has('manual');
 const ONE = new THREE.Vector3(1, 1, 1), near = [], rel = new THREE.Matrix4(), byDist = (a, b) => a.__d - b.__d;
 let carHist = new WeakMap(), carsMoved = true, carStamp = -1;
@@ -27,8 +27,8 @@ export function createMotion() {
     },
     fill(u, camera) {
       const view = this.view, cars = this.cars || near, cp = u.camPos.value.setFromMatrixPosition(camera.matrixWorld); u.invView.value.copy(camera.matrixWorld); near.length = 0; let sharp = 0;
-      for (const c of cars) { const h = carHist.get(c); c.__d = c === view.car ? -2 : c === view.shot?.rival || c === view.shot?.car ? -1 : c.renderPos.distanceTo(cp); if (c.__d < 0) sharp++; if (h && c.__d < 160) near.push(c); } near.sort(byDist);
-      if (view.override) { still = true; this.history = cutSince ? 'reset' : 'hold'; }
+      for (const c of cars) { const h = carHist.get(c); c.__d = c === view.car ? -2 : c === view.shot?.rival || c === view.shot?.car ? -1 : c.renderPos.distanceTo(cp); if (c.__d < 0) sharp++; if (h && c.__d < 450) near.push(c); } near.sort(byDist);
+      if (view.override) { still = true; /* a tool camera: history only helps while nothing at all has changed since the last draw */ const e = camera.matrixWorldInverse.elements, f = drawn.v.elements; let same = cp.distanceToSquared(drawn.p) < 1e-6 && Math.abs(camera.projectionMatrix.elements[5] - drawn.pr.elements[5]) < 1e-5; for (let i = 0; i < 11 && same; i++) same = Math.abs(e[i] - f[i]) < 1e-5; this.history = cutSince || recs || !same ? 'reset' : 'hold'; }
       else if (recs) { const since = !cutSince && recs <= 3; still = cut; copyPose(base, since ? drawn : prev); base.pr.copy(since ? drawn.pr : camera.projectionMatrix); baseDt = since ? acc : dt; this.history = since ? 'flow' : 'reset'; for (const c of cars) { const m = slot(c), h = carHist.get(c); if (h) m.base.copy(since && m.ok ? m.drawn : h.prev); } }
       else this.history = cutSince ? 'reset' : 'hold';
       const freeze = still || baseDt <= 0; u.shutter.value = freeze ? 0 : Math.min(1, SHUTTER / baseDt);

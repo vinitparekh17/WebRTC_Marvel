@@ -26,7 +26,7 @@ static float cover(float x,float z){ // where the cumulus lives: inland build-up
   return c+.10f*inland-.16f*sm(.72f,.97f,sun)*sm(16000,3000,d)-.022f*sm(14000,45000,d)-.05f*sm(5000,1500,d)-.075f;}
 static float dens(float x,float y,float z,float h,float cov,int fine){ // a solid mound (coverage x height) whose surface is displaced by billows: no thin sheets, hooks or orphaned scraps
   float e=(cov-.535f)*3.6f;e-=.16f*(1-sm(.08f,.4f,e));if(e<=0)return 0;float wob=(smp(base,x/2600+.2f,.37f,z/2600)-.5f)*260;
-  float g=(h-B-wob-90)/(T-B-120);if(g<=-.02f||g>=1)return 0;float H=.10f+.90f*powf(cl(e*.95f,0,1),1.45f),q=g/H;if(q>=1.25f)return 0;
+  float g=(h-B-wob-90)/(T-B-120);if(g<=-.02f||g>=1)return 0;float W=700,er=(.25f*(cover(x+W,z)+cover(x-W,z)+cover(x,z+W)+cover(x,z-W))-.535f)*3.6f,eh=cl(fminf(e,er*1.05f+.02f),0,1),H=.10f+.90f*powf(eh*.95f,1.3f),q=g/H;if(q>=1.25f)return 0;
   float m=fminf(cl(e*1.5f,0,.75f),fminf(q*5.f+.1f,(1.12f-q)*.95f));if(m<=-.35f)return 0;
   float n=smp(base,x/3600,h/3600,z/3600)*.58f+smp(base,x/1250+.4f,h/1250,z/1250)*.42f,amp=(.85f*sm(-.02f,.35f,q)+.3f)*(.4f+.6f*cl(e*2.2f,0,1));
   float d=m-.16f+(n-.50f)*amp;if(d<=0)return 0;

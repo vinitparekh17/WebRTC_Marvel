@@ -11,7 +11,7 @@ function merge(parts) {
   for (const p of parts) { const g = p.geometry, a = g.attributes, n = a.position.count;
     for (let i = 0; i < n; i++) { const o = v + i; P[o * 3] = a.position.getX(i); P[o * 3 + 1] = a.position.getY(i); P[o * 3 + 2] = a.position.getZ(i); for (let c = 0; c < 4; c++) { J[o * 4 + c] = c < a.skinIndex.itemSize ? a.skinIndex.getComponent(i, c) : 0; W[o * 4 + c] = c < a.skinWeight.itemSize ? a.skinWeight.getComponent(i, c) : 0; } }
     const m = g.index ? g.index.count : n; for (let i = 0; i < m; i++) I[k++] = v + (g.index ? g.index.getX(i) : i); v += n; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('skinIndex', new THREE.BufferAttribute(J, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(W, 4)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 3.4); merged.set(key, g); return g;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('skinIndex', new THREE.BufferAttribute(J, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(W, 4)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 3.4); merged.set(key, g); key.addEventListener('dispose', function gone() { key.removeEventListener('dispose', gone); merged.delete(key); g.dispose(); }); /* lives exactly as long as the car model it was made from */ return g;
 }
 /** Returns true once the car is covered by stand-ins, so its visible meshes need not cast. */
 export function addShadowProxies(group, cheap) {

@@ -1,5 +1,6 @@
 // Renderer facade: lighting set-up, per-view shadows, post chain, dynamic resolution. See ARCHITECTURE.md for the contract.
 import { createStands } from './stands.js';
+import { waiting } from './sightline.js';
 import * as THREE from 'three';
 import { createAtmosphere, SUN_DIR } from './atmosphere.js';
 import { installChunks } from './chunks.js';
@@ -29,8 +30,8 @@ export function createRenderer({ canvas, scene, quality }) {
   renderer.shadowMap.render = (...a) => { const o = mark; tick(); sr.apply(renderer.shadowMap, a); tock('shadow'); mark = o; };
   const occlusion = post ? createOcclusion({ renderer }) : null;
   const stands = createStands({ low: quality.name === 'low' });
-  let scale = 1, open = false, players = [];
-  const begin = (sc, game) => { if (open) return; open = true; renderer.info.reset(); for (const k in stats) stats[k][0] = stats[k][1] = 0; scale = dyn.update(); if (!post && scale !== applied) { applied = scale; renderer.setPixelRatio(base * scale); } sortCasters(game?.cars || []); stands.begin(sc); shadows.begin((game?.views?.length || 1) + (game?.streams?.length || 0)); players = (game?.cars || []).filter((c) => c.isPlayer); };
+  let frames = 0, scale = 1, open = false, players = [];
+  const begin = (sc, game) => { if (open) return; open = true; renderer.info.reset(); for (const k in stats) stats[k][0] = stats[k][1] = 0; scale = dyn.update(); if (!post && scale !== applied) { applied = scale; renderer.setPixelRatio(base * scale); } sortCasters(game?.cars || []); if (waiting.size && frames++ > 1) for (const s of waiting) { s.build(sc); waiting.delete(s); } stands.begin(sc); shadows.begin((game?.views?.length || 1) + (game?.streams?.length || 0)); players = (game?.cars || []).filter((c) => c.isPlayer); };
   /** Draw one view through the full chain into a pixel rectangle of the canvas (GL origin). */
   const drawView = (sc, v, game, r, k, lod) => {
     const cam = v.camera, pr = renderer.getPixelRatio(); cam.aspect = r.z / r.w; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); shadows.apply(v, cam); stands.apply(cam, (v.kind === 'stream' ? 0.5 : r.w / renderer.domElement.height) * (game?.streams?.length ? 0.7 : 1)); tick();
