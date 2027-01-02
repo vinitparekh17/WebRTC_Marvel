@@ -23,10 +23,13 @@ export function createVoice(ctx, worklet, seed, out) {
   air.type = air2.type = 'lowpass'; air.Q.value = air2.Q.value = 0.4; air.frequency.value = air2.frequency.value = 14000; body.type = 'peaking'; body.frequency.value = 2300; body.Q.value = 0.7; body.gain.value = 0; eng.gain.value = cha.gain.value = 0; s1.gain.value = s2.gain.value = 0;
   eng.connect(air); air.connect(body); body.connect(pan); pan.connect(out.engine); body.connect(s1); s1.connect(out.reverb); cha.connect(air2); air2.connect(pan2); pan2.connect(out.effects); air2.connect(s2); s2.connect(out.reverb);
   const v = {
-    car: null, set, eng, cha, air, body, pan, pan2, fade: 0, pop: 0, dop: 1, seen: 0, next: null, hold: 0,
+    car: null, set, eng, cha, air, body, pan, pan2, fade: 0, pop: 0, dop: 1, seen: 0, next: null, hold: 0, tyre: {},
     level(g, gc, p, cut, send, now) { const tc = 0.03; eng.gain.setTargetAtTime(g, now, tc); cha.gain.setTargetAtTime(gc, now, tc); pan.pan.setTargetAtTime(p, now, tc); pan2.pan.setTargetAtTime(p, now, tc); air.frequency.setTargetAtTime(cut, now, tc); air2.frequency.setTargetAtTime(cut, now, tc); s1.gain.setTargetAtTime(send, now, 0.12); s2.gain.setTargetAtTime(send, now, 0.12); },
-    silence() { set.rpm(0); set.speed(0); for (const k of ['slip', 'lock', 'road', 'wind', 'kerb', 'grass', 'gravel', 'scrape', 'floor', 'boost', 'harvest', 'throttle', 'gear']) set[k](0); },
-    dispose() { if (worklet) node.port.postMessage('stop'); if (proc) proc.onaudioprocess = null; for (const n of [node, eng, cha, air, air2, body, pan, pan2, s1, s2]) n.disconnect(); },
+    /** A recorded tyre loop that runs beside the synthesis, through the same distance, pan and reverb. */
+    addLoop(name, buf, pts) { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; s.loop = true; s.loopStart = pts[0]; s.loopEnd = pts[1]; g.gain.value = 0; s.connect(g); g.connect(cha); s.start(0, pts[0] + (seed * 0.37) % (pts[1] - pts[0])); v.tyre[name] = { s, g, tune: 0.97 + (seed % 7) * 0.01 }; },
+    tyreLevel(name, gain, rate, now) { const t = v.tyre[name]; if (!t) return; t.g.gain.setTargetAtTime(gain, now, 0.03); t.s.playbackRate.setTargetAtTime(rate * t.tune, now, 0.05); },
+    silence() { for (const k in v.tyre) v.tyre[k].g.gain.setTargetAtTime(0, ctx.currentTime, 0.03); set.rpm(0); set.speed(0); for (const k of ['slip', 'lock', 'road', 'wind', 'kerb', 'grass', 'gravel', 'scrape', 'floor', 'boost', 'harvest', 'throttle', 'gear']) set[k](0); },
+    dispose() { for (const k in v.tyre) { v.tyre[k].s.stop(); v.tyre[k].g.disconnect(); } if (worklet) node.port.postMessage('stop'); if (proc) proc.onaudioprocess = null; for (const n of [node, eng, cha, air, air2, body, pan, pan2, s1, s2]) n.disconnect(); },
   };
   v.silence(); return v;
 }

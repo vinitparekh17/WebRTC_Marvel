@@ -25,6 +25,15 @@ Edited and re-encoded in `public/snd/`.
 
 - Nature_Essentials: Ambiance_Sea, Cicadas, Forest_Birds, Wind_Forest
 - Vehicle_Essentials: Car_Trunk_Close_Impact, Car_Door_Closing_Exterior 01 to 03
-- Voices_Essentials: all Surprise, Laugh_Short, Laugh_Long and Breath_Gasp files, mixed into `crowd` and `cheer`
+
+## Sound: Freesound recordings, edited
+
+The game is a non-commercial project. Anyone who wants to sell it should check every licence again first.
+
+- Large crowd screaming and whistling (480725), craigsmith, CC0, https://freesound.org/s/480725/
+- Cheering crowd at sporting event (486218), craigsmith, CC0, https://freesound.org/s/486218/
+- Chrysler LHS tire squeal 01 (71736), audible-edge, CC0, https://freesound.org/s/71736/
+- Car driving on gravel dirt road (685230), felix.blume, CC0, https://freesound.org/s/685230/
+- Flock of seagulls (98479), juskiddink, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), https://freesound.org/s/98479/
 
 Everything else in the game (cars, circuit, scenery, liveries, sponsors, music and all other sound) is original to this project.

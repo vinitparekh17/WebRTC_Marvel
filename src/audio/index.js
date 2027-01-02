@@ -1,5 +1,5 @@
 // Audio director. Cars, music and cues are synthesised at run time: dsp.js (cars), buffers.js (rooms, crowd, sea, impacts), music.js.
-// recorded.js adds CC0 recordings to the ambience and impacts once they have loaded; without them everything still works.
+// recorded.js adds recordings to the crowd, tyres, ambience and impacts once they have loaded; without them everything still works.
 import { clamp, smoothstep, lerp } from '../core/noise.js';
 import { STANDS, standFrame } from '../track/layout.js';
 import { createVoice, loadWorklet } from './voices.js';
@@ -9,7 +9,7 @@ import { loadRecorded, woods } from './recorded.js';
 
 const C_SOUND = 343, ALIAS = { sfx: 'effects', effect: 'effects', fx: 'effects', ambient: 'ambience', engines: 'engine', all: 'master' };
 const BUS_GAIN = { engine: 0.95, effects: 1.2, ambience: 0.6, music: 0.62, ui: 0.85 }; // mix reference; user volumes multiply these
-const REC = { crowd: 0.72, sea: 0.62, pines: 0.6, cicadas: 0.36, birds: 0.55 }, UNDER = { crowd: 0.7, sea: 0.4 }; // level of each recorded loop, and what is left of the synthesised bed beneath it
+const REC = { crowd: 0.85, sea: 0.62, pines: 0.6, cicadas: 0.36, birds: 0.55 }, UNDER = { crowd: 0.45, sea: 0.4 }, TYRE = { squeal: 1.3, tone: 0.34, gravel: 1, stones: 0.78 }; // level of each recorded loop, and what is left of the synthesised bed beneath it
 
 export function createAudio({ track, quality, context = null } = {}) {
   const vol = { master: 0.8, engine: 0.9, effects: 0.9, ambience: 0.7, music: 0.7, ui: 0.6 }, duck = { engine: 1, effects: 1, ambience: 1, music: 1, ui: 1 };
@@ -33,7 +33,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   async function start() {
     if (context) ctx = context; else { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; ctx = new AC({ latencyHint: 'interactive' }); }
     ctx.resume?.()?.catch?.(() => {}); const worklet = await loadWorklet(ctx); if (dead) return; build();
-    for (let i = 0; i < NV + 2; i++) voices.push(createVoice(ctx, worklet, i * 7 + 3, G)); ready = true; api.worklet = worklet; api.recorded = loadRecorded(ctx, quality?.name === 'low', (name, buf, pts) => { if (!dead) G.rec[name] = typeof pts === 'number' ? { buf, at: pts } : { ...G.loop(buf, G.ambience, pts), k: 0 }; }); if (queued) { api.ui(queued); queued = null; }
+    for (let i = 0; i < NV + 2; i++) voices.push(createVoice(ctx, worklet, i * 7 + 3, G)); ready = true; api.worklet = worklet; api.recorded = loadRecorded(ctx, quality?.name === 'low', (name, buf, pts) => { if (!dead) { if (name === 'squeal' || name === 'gravel') for (const v of voices) v.addLoop(name, buf, pts); G.rec[name] = typeof pts === 'number' ? { buf, at: pts } : name === 'squeal' || name === 'gravel' ? { k: 0 } : { ...G.loop(buf, G.ambience, pts), k: 0 }; } }); if (queued) { api.ui(queued); queued = null; }
   }
   const wake = () => { if (!starting) { starting = start().catch((e) => console.warn('Audio could not start:', e?.message)); } else if (ctx && ctx.state !== 'running' && ctx.state !== 'closed' && !document.hidden) ctx.resume?.()?.catch?.(() => {}); };
   const onVis = () => { if (!ctx || context || ctx.state === 'closed') return; if (document.hidden) ctx.suspend?.(); else ctx.resume?.().catch?.(() => {}); }, EV = ['pointerdown', 'keydown', 'touchend'];
@@ -52,7 +52,7 @@ export function createAudio({ track, quality, context = null } = {}) {
   };
   UI.hover = UI.move; UI.select = UI.confirm = UI.click = UI.ok; UI.error = UI.deny; UI.cancel = UI.close = UI.back;
 
-  function cheer(k, now) { if (now - cheerAt < 5) return; cheerAt = now; const near = clamp(G.crowdNear || 0, 0, 1) * 0.8 + 0.12; const r = G.rec.cheer, q = 0.94 + Math.random() * 0.12; shot(G.cheer, G.ambience, k * near * (r ? 0.75 : 1), q, 0, 0.1); if (r) shot(r.buf, G.ambience, k * near * 0.75, q, 0, 0.1, 0, r.at); }
+  function cheer(k, now) { if (now - cheerAt < 5) return; cheerAt = now; const near = clamp(G.crowdNear || 0, 0, 1) * 0.8 + 0.12; const r = Math.random() < 0.5 && G.rec.cheer_b || G.rec.cheer, q = 0.94 + Math.random() * 0.12; shot(G.cheer, G.ambience, k * near * (r ? 0.75 : 1), q, 0, 0.1); if (r) shot(r.buf, G.ambience, k * near * 0.75, q, 0, 0.1, 0, r.at); }
   function events(game, now) {
     const r = game.race; if (!r?.events) return; if (r !== race) { race = r; lastEvent = r.events.length ? r.events[r.events.length - 1].id : 0; return; }
     for (let i = 0; i < r.events.length; i++) {
@@ -79,6 +79,9 @@ export function createAudio({ track, quality, context = null } = {}) {
     if (car.hold) { v.launch = car.rpm; v.launchAt = time; } // drivers keep the revs up until the clutch goes in
     const held = car.speed < 4 && time - v.launchAt < 0.7 ? v.launch || 0 : 0; S.rpm(Math.max(1200, car.rpm, held)); S.throttle(Math.max(car.throttle || 0, car.hold ? car.revs || 0 : held > 6000 ? 0.6 : 0)); S.gear(Math.max(0, car.gear)); S.speed(sp); S.boost(car.boost ? 1 : 0); S.harvest(car.brake > 0.05 && sp > 12 ? 0.55 + 0.45 * car.brake : 0); S.pop(car.exhaustPop || 0);
     S.slip(Math.max(smoothstep(0.05, 0.62, slip) * roll, scrub)); S.lock(lock * roll); S.kerb(Math.min(1, kerb) * smoothstep(3, 25, sp)); S.grass(Math.min(1, grass) * smoothstep(2, 30, sp)); S.gravel(Math.min(1, gravel) * smoothstep(2, 25, sp)); S.scrape(Math.min(1, scrape)); S.floor(Math.min(1, floor)); S.road(air === 4 ? 0 : clamp(sp / 85, 0, 1) * 0.8);
+    const Q = G.rec.squeal, K = G.rec.gravel, sl = Math.max(smoothstep(0.05, 0.62, slip) * roll, scrub), lk = Math.min(1, lock * roll), gr = Math.min(1, gravel) * smoothstep(2, 25, sp); // recorded rubber and stones, driven by the same slip, load and wheel speed as the synthesis
+    if (Q) { S.tone(lerp(1, TYRE.tone, Q.k)); v.tyreLevel('squeal', (Math.pow(sl, 1.4) * 0.5 + lk * 0.6) * TYRE.squeal * Q.k, (0.78 + 0.24 * sl + 0.26 * lk) * v.dop, now); }
+    if (K) { S.stones(lerp(1, TYRE.stones, K.k)); v.tyreLevel('gravel', gr * TYRE.gravel * K.k, (0.72 + 0.5 * clamp(sp / 45, 0, 1)) * v.dop, now); }
     // gather both listeners
     let ge = 0, gc = 0, pw = 0, pan = 0, cut = 900, near = 1e9, dop = 1, on = 0;
     for (let i = 0; i < nViews; i++) {
@@ -103,6 +106,7 @@ export function createAudio({ track, quality, context = null } = {}) {
       if (!active || !cars.length || paused) return;
       const n = listen(game, step); if (!n) return; if (game.race) events(game, now);
       // voice allocation: the players' own cars always, then whoever is loudest, with hysteresis against flapping
+      for (const k of ['squeal', 'gravel']) if (G.rec[k]) G.rec[k].k = Math.min(1, G.rec[k].k + step);
       const N = Math.min(cars.length, 32); for (let i = 0; i < N; i++) { const c = cars[i]; let s = 0; for (let k = 0; k < n; k++) { const L = views[k], d = Math.hypot(c.renderPos.x - L.x, c.renderPos.y - L.y, c.renderPos.z - L.z); s = Math.max(s, L.car === c ? 9 : d < 320 ? att(d * L.zoom) : 0); } for (const v of voices) if (v.car === c) s *= 1.3; score[i] = s; chosen[i] = 0; }
       for (let k = 0; k < Math.min(voices.length, NV + n); k++) { let b = -1, bs = 0.02; for (let i = 0; i < N; i++) if (!chosen[i] && score[i] > bs) { bs = score[i]; b = i; } if (b < 0) break; chosen[b] = 1; }
       for (const v of voices) if (v.car) { const i = cars.indexOf(v.car); if (i < 0 || !chosen[i]) { v.car = null; v.hold = 0.14; v.level(0, 0, v.pan.pan.value, 3000, 0, now); } }
@@ -131,7 +135,7 @@ export function createAudio({ track, quality, context = null } = {}) {
     const bed = (name, g, p, tc) => { const r = R[name]; if (!r) return 0; r.k = Math.min(1, r.k + dt / 3); r.g.setTargetAtTime(g * REC[name] * r.k, now, tc); r.p.setTargetAtTime(p, now, tc); return r.k; }; // fades in over 3 s when its file arrives
     G.crowd.g.setTargetAtTime(cg * lerp(1, UNDER.crowd, bed('crowd', cg, pc, 0.25)), now, 0.25); G.crowd.p.setTargetAtTime(pc, now, 0.2); G.sea.g.setTargetAtTime(se * 0.55 * lerp(1, UNDER.sea, bed('sea', se * 0.55, ps, 0.3)), now, 0.3); G.sea.p.setTargetAtTime(ps, now, 0.3);
     bed('pines', (0.1 + 0.9 * tr) * sway, 0, 0.5); bed('cicadas', tr * quiet * (0.6 + 0.4 * Math.sin(time * 0.071 + 1)), 0, 0.6); bed('birds', smoothstep(0.1, 0.6, tr) * quiet, 0, 0.6);
-    if ((gullAt -= dt) < 0) { gullAt = 7 + Math.random() * 16; if (se > 0.12) shot(G.gulls[(Math.random() * 3) | 0], G.ambience, 0.1 + 0.16 * se, 0.85 + Math.random() * 0.35, Math.random() * 1.6 - 0.8, 0.12, 5000); }
+    if ((gullAt -= dt) < 0) { gullAt = 7 + Math.random() * 16; const r = R['gull_' + 'abcd'[(Math.random() * 4) | 0]]; if (se > 0.12) shot(r ? r.buf : G.gulls[(Math.random() * 3) | 0], G.ambience, 0.1 + 0.16 * se, 0.85 + Math.random() * 0.35, Math.random() * 1.6 - 0.8, 0.12, r ? 9000 : 5000, r ? r.at : 0); }
   }
   return api;
 }

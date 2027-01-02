@@ -1,8 +1,8 @@
 // Car voice DSP: turbo-hybrid V6 plus tyres, kerbs, wind and scrapes. Pure sample maths with no Web Audio types.
 // This file is used twice: imported normally by the ScriptProcessor fallback and tests, and loaded as raw text into the AudioWorklet.
 // Keep it self-contained: no imports, and `export` only at the start of a line.
-export const PARAMS = ['rpm', 'throttle', 'gear', 'speed', 'boost', 'harvest', 'pop', 'slip', 'lock', 'road', 'wind', 'kerb', 'grass', 'gravel', 'scrape', 'floor', 'doppler'];
-export const DEFAULTS = { rpm: 4000, gear: 1, doppler: 1 };
+export const PARAMS = ['rpm', 'throttle', 'gear', 'speed', 'boost', 'harvest', 'pop', 'slip', 'lock', 'road', 'wind', 'kerb', 'grass', 'gravel', 'scrape', 'floor', 'doppler', 'tone', 'stones'];
+export const DEFAULTS = { rpm: 4000, gear: 1, doppler: 1, tone: 1, stones: 1 }; // tone, stones: how much of the synthesised squeal and gravel is left beneath the recordings
 
 const TAU = Math.PI * 2;
 // 90 degree V6 on three shared crankpins fires unevenly: 90/150 degrees. That puts energy on the 1.5th engine order and gives the V6 its growl.
@@ -86,12 +86,12 @@ export class CarVoiceDSP {
       if (s.slip > 0.004 || s.lock > 0.004) {
         const q = Math.min(1, s.slip), lk = Math.min(1, s.lock), f0 = (430 + 300 * q + 420 * lk) * (1 + this.jit2 * 1.6) * s.doppler; P[7] += TAU * f0 / fs; P[8] += TAU * f0 * 1.496 * (1 - this.jit2) / fs; if (P[7] > TAU) P[7] -= TAU; if (P[8] > TAU) P[8] -= TAU;
         this.stick += (Math.abs(n2) - this.stick) * 0.01; const am = 0.45 + 1.1 * this.stick, saw = Math.sin(P[7] + 1.3 * Math.sin(P[7])) , sq = Math.sin(P[8] + 0.8 * Math.sin(P[7]));
-        const loud = Math.pow(q, 1.4) * 0.5 + lk * 0.6; this.scrub.run(n2); c += this.scrub.bp * (0.55 * Math.sqrt(q) + 0.5 * lk) * am + (saw * 0.2 + sq * 0.12) * loud * am;
+        const loud = Math.pow(q, 1.4) * 0.5 + lk * 0.6; this.scrub.run(n2); c += this.scrub.bp * (0.55 * Math.sqrt(q) + 0.5 * lk) * am + (saw * 0.2 + sq * 0.12) * loud * am * p.tone;
       }
       if (s.road > 0.003) { this.roar.run(n2); c += this.roar.lp * s.road * 0.42; }
       if (s.wind > 0.003) { this.wnd.run(white); this.wnd2.run(n2); c += (this.wnd.bp * 0.5 + this.wnd2.bp * 0.1) * s.wind * (1 + this.gust * 18); }
       if (s.kerb > 0.004) { this.kph += sp / 0.42 / fs * s.doppler; let x = 0; if (this.kph >= this.ks) { this.kph -= this.ks; this.ks = 0.82 + 0.36 * this.rnd(); x = 9 * (0.45 + 1.1 * this.rnd() * this.rnd() + 0.25); } x *= s.kerb * 0.8; const K = this.kb; c += K[0].run(x) * 1.5 + K[1].run(x) * 0.95 + K[2].run(x) * 0.34 + this.rat.run(x * 0.5) * 0.25; }
-      if (s.gravel > 0.004) { const x = this.rnd() < Math.min(0.12, 0.006 + sp * 0.0013) ? (this.rnd() * 2 - 1) * 5 : 0; c += (this.gv.run(x) * 0.6 + this.gv2.run(x) * 0.35 + this.gr.run(n2 + x * 0.6) * 0.85) * s.gravel * 0.55; }
+      if (s.gravel > 0.004) { const x = this.rnd() < Math.min(0.12, 0.006 + sp * 0.0013) ? (this.rnd() * 2 - 1) * 5 : 0; c += (this.gv.run(x) * 0.6 + this.gv2.run(x) * 0.35 + this.gr.run(n2 + x * 0.6) * 0.85) * s.gravel * 0.55 * p.stones; }
       if (s.grass > 0.004) { this.bump += (n2 - this.bump) * 0.0016; this.gr.run(n2); c += (this.gr.lp * 0.8 + this.wnd2.run(white) * 0.13) * s.grass * (0.6 + Math.abs(this.bump) * 16); }
       if (s.scrape > 0.004) { this.grit += (Math.abs(white) - this.grit) * 0.03; const x = n2 * (this.grit * this.grit * 3.2); let y = 0; for (let j = 0; j < 5; j++) y += this.sc[j].run(x) * (1 - j * 0.13); c += y * s.scrape * 0.3; }
       if (s.floor > 0.004) { const x = n2 * (this.rnd() < 0.3 ? 1.6 : 0.35); c += (this.fl[0].run(x) * 0.6 + this.fl[1].run(x) * 0.5 + this.fl[2].run(x) * 0.36) * s.floor * 0.45; }
