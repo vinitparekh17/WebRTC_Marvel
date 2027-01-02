@@ -36,7 +36,7 @@ With npm, put `--` before options: `npm start -- --port 8080`.
 1. Put the phone on the same Wi-Fi as the computer.
 2. In the game open **Controllers** and scan the code. You can also open the address shown and type the six-character room code.
 3. The first time, the phone warns about the certificate. In Chrome on Android tap **Advanced**, then **Proceed**. In Safari on iPhone tap **Show Details**, **visit this website**, then **Visit Website**.
-4. Hold the phone sideways and choose a control preset.
+4. Hold the phone sideways and choose a control preset. Held upright, it tells you to turn it.
 
 The first phone gets seat 1, the second seat 2. If a phone drops out during a race the game pauses, and the seat is held for ten minutes. **Swap players** in Controllers exchanges the two sides.
 
@@ -48,6 +48,8 @@ The first phone gets seat 1, the second seat 2. If a phone drops out during a ra
 | Pro | Steering, throttle, brake, gears, DRS, boost | Nothing beyond your assists |
 
 The button at the bottom of the phone screen switches to the next preset, also during a race. The phone's settings have a left-handed layout. **Brake help** is on for Easy, Tilt and Touch, and off for Pro. It slows the car enough to get round each corner, and braking yourself is quicker. Each preset remembers its own setting. Keyboard and gamepad players find it in Race setup, where it is on at Beginner until you change it.
+
+The first race is set to Beginner. Change it in Race setup, and the game keeps your choice. After a last place the results also offer the same race one level down.
 
 Left alone, **Easy** laps slower than the opponents. Three things make it faster, and each fades again: boost on the straights opens the throttle further, a brake press just before a corner carries more speed through it, and a lane change around a car ahead adds to both.
 

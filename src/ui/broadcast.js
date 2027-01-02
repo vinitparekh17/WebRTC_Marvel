@@ -1,7 +1,7 @@
 // Live television graphics for the broadcast pane. No gauges: this pane tells the story of the whole race.
 // Same interface as createHud: {el, view, layout, say, big, update, destroy}.
 import { h, lapTime, visible, onColor } from './dom.js'; import { trackShape, trackSvg } from './trackmap.js'; import { MARK } from './brand.js'; import { P } from '../physics/params.js';
-const SEAT = ['var(--orange)', 'var(--teal)'], ROW = 28;
+const SEAT = ['var(--orange)', 'var(--teal)'], ROW = 28; // the 134 in layout() is the lap line, the margins and the flag row under the list
 
 export function createBroadcast({ root, track, view, game }) {
   const race = game.race, cars = game.cars, memo = new Map(), put = (n, v) => { if (memo.get(n) !== v) { memo.set(n, v); n.textContent = v; } }, on = (n, c, v) => { v = !!v; const k = n._k || (n._k = {}); if (k[c] !== v) { k[c] = v; n.classList.toggle(c, v); } };
@@ -19,7 +19,7 @@ export function createBroadcast({ root, track, view, game }) {
   /** Real lengthwise overlap: at speed a gap of 0.2 s is still more than two car lengths. */
   const alongside = (a, b) => { let d = Math.abs(a.s - b.s); d = Math.min(d, track.length - d); return d < 2 * P.halfL - 0.4 && Math.abs(a.lateral - b.lateral) > 1; };
   const gapTo = (b) => b.timing?.gapAhead ?? NaN;
-  function layout(W, H) { const [x, y, w, hh] = view.rect; el.style.cssText += `;left:${x * W}px;top:${y * H}px;width:${w * W}px;height:${hh * H}px`; small = hh < 0.9; u = small ? Math.max(0.6, Math.min((hh * H - 16) / (100 + cars.length * ROW), (w * W) / 1350)) : Math.max(0.62, Math.min((w * W) / 1500, (hh * H) / 860)); el.style.setProperty('--u', u + 'px'); el.classList.toggle('half', small); list.style.height = `calc(var(--u) * ${cars.length * ROW})`; }
+  function layout(W, H) { const [x, y, w, hh] = view.rect; el.style.cssText += `;left:${x * W}px;top:${y * H}px;width:${w * W}px;height:${hh * H}px`; small = hh < 0.9; u = small ? Math.max(0.6, Math.min((hh * H - 16) / (134 + cars.length * ROW), (w * W) / 1350)) : Math.max(0.62, Math.min((w * W) / 1500, (hh * H) / 860)); el.style.setProperty('--u', u + 'px'); el.classList.toggle('half', small); list.style.height = `calc(var(--u) * ${cars.length * ROW})`; }
   function say(text, kind = '', t = 4, team = '') { if (queue.length < 3) queue.push({ text, kind, t, team }); }
   const ord = (n) => 'P' + n, row = (c, k) => { put(k._p, ord(c.position)); put(k._n, names(c)); put(k._t, c.team.name); k.style.setProperty('--team', visible(c.team)); };
   function feature(c) { feat = c; featT = 0; lowerT = 6.5; const col = visible(c.team); put(no, c.driver.number); no.style.background = col; no.style.color = onColor(col); put(name, c.driver.name); put(team, c.team.name); }

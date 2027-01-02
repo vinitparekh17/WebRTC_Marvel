@@ -4,8 +4,8 @@ import { P } from '../physics/params.js';
 import { getLines } from '../ai/line.js';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), wrap = (a) => (a > Math.PI ? a - 2 * Math.PI : a < -Math.PI ? a + 2 * Math.PI : a);
 
-/** Brake help for Touch, Tilt and keys: share of the line's speed it allows by itself, and after the player has braked for the corner. Both rise above Club, where the opponents are quick. */
-export const HELP = { cautious: 0.9, trusted: 0.955, more: 0.05, trustedMore: 0.04, lift: 0.94, look: 0.22, less: 0.025 };
+/** Brake help for Touch, Tilt and keys: share of the line's speed it allows by itself, and after the player has braked for the corner. Both rise above Club, where the opponents are quick, the second one more, and `free` also lets the throttle stay open longer then: with little margin left in the help itself, that is what keeps braking yourself worth about half a second a lap. */
+export const HELP = { cautious: 0.9, trusted: 0.955, more: 0.05, trustedMore: 0.1, lift: 0.94, look: 0.22, less: 0.025, free: 0.06 };
 /** 1 up to Casual, 0 from Club: there the help alone must not win, so it holds a little more back. */
 const below = (level) => clamp((0.6 - level) / 0.25, 0, 1);
 const above = (level) => clamp((level - 0.6) / 0.25, 0, 1);
@@ -24,8 +24,8 @@ export function createPilot() {
 
   /** Throttle 0..1. With `lift` it eases off where the corner ahead needs it; without, it is simply held open. */
   function autoThrottle(car, track, lift, level = 0.35) {
-    if (!lift) return 1; const L = getLines(track), v = car.speed, N = track.N, i = car.trackIndex; if (Math.abs(car.headingError) > 1.2) return 0.35;
-    let d = 99; for (let k = 2; k <= 6 + v * HELP.look * (1 - 0.7 * above(level)); k += 3) d = Math.min(d, L.race.vb[(i + k) % N] * (HELP.lift + 0.055 * above(level)) - v); // looks about half a second ahead, less above Club
+    if (!lift) return 1; const free = pilot.trust > 0 ? HELP.free * above(level) : 0, L = getLines(track), v = car.speed, N = track.N, i = car.trackIndex; if (Math.abs(car.headingError) > 1.2) return 0.35;
+    let d = 99; for (let k = 2; k <= 6 + v * HELP.look * (1 - 0.7 * above(level)); k += 3) d = Math.min(d, L.race.vb[(i + k) % N] * (HELP.lift + 0.055 * above(level) + free) - v); // looks about half a second ahead, less above Club
     let t = d > 3 ? 1 : clamp(0.25 + d * 0.25, 0, 1); if (car.wheelsOff > 1) t = Math.min(t, 0.6); return t;
   }
   /** Brakes enough to make the corner ahead, from wherever the car is, and never helps the throttle past that speed.
