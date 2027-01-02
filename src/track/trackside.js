@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { rng, lerp, noise2 } from '../core/noise.js';
 import { frameAt, wallAt } from './builder.js';
 import { sign } from './barriers.js';
-import { tracksidePlan } from './layout.js';
+import { tracksidePlan, addProp } from './layout.js';
 import { TEAL, IVORY, VERMILION } from './surface.js';
 
 const ORANGE = '#e8641b', DARK = '#1c2022', GLASS = '#0d1214', STEEL = '#8b9194', WHITE = '#dedacf';
@@ -76,7 +76,7 @@ const cone = (b, a, o, k = 1) => { b.style(DARK, 0.9).box(a - 0.19, a + 0.19, 0.
 export function createTrackside(ctx, C, atlas, crowd, flags, taken) {
   const { track: t, quality } = ctx, L = t.length, uv = atlas.uv, R = rng(616), low = quality.name === 'low', G = (x, z) => t.groundHeight(x, z), pick = (a) => a[Math.floor(R() * a.length)];
   SEG = low ? 3 : 5; for (const it of tracksidePlan(t)) {
-    if (taken.some(([s, sd, r]) => { let q = Math.abs(s - it.s); q = Math.min(q, L - q); return sd === it.sd && q < r + it.len / 2; })) continue;
+    if (taken.some(([s, sd, r]) => { let q = Math.abs(s - it.s); q = Math.min(q, L - q); return sd === it.sd && q < r + it.len / 2; }) || it.blocked) continue; addProp(t, it.box);
     const { s, sd, kind, len, dep } = it, f = frameAt(t, s, sd * (wallAt(t, s, sd) + it.o), sd), pos = (a, o) => [f.x + f.ax * a + f.ox * o, f.z + f.az * a + f.oz * o], h = (a, o) => G(...pos(a, o)) - y0;
     let y0 = 0; y0 = (h(-len / 2, 0) + h(len / 2, 0) + h(-len / 2, dep) + h(len / 2, dep)) / 4; const slope = (h(len / 2, dep / 2) - h(-len / 2, dep / 2)) / len, b = C.prop.at(s), g = C.sign.at(s), brand = atlas.boards[Math.floor(R() * atlas.boards.length)], toRoad = Math.atan2(-f.ox, -f.oz), veh = ['van', 'pickup', 'medical', 'tractor', 'truck'].includes(kind);
     for (const q of [b, g]) q.frame(f.x, y0, f.z, f.ax, f.az, f.ox, f.oz, veh || kind === 'cones' ? slope : 0);

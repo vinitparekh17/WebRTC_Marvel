@@ -13,7 +13,7 @@ export const CREDITS = {
     rec(685230, 'Car driving on gravel dirt road', 'felix.blume', CC0),
   ],
   textures: { from: 'Poly Haven', licence: CC0, page: 'polyhaven.com', items: [
-    tex('Asphalt Pit Lane, Clean Asphalt, Pine Bark', 'Dimitrios Savva'), tex('Palm Tree Bark', 'Dimitrios Savva, Rico Cilliers'), tex('Gravelly Sand', 'Dario Barresi'), tex('Concrete Wall 008', 'Dario Barresi, Charlotte Baglioni'),
+    tex('Pine Bark', 'Dimitrios Savva'), tex('Palm Tree Bark', 'Dimitrios Savva, Rico Cilliers'), tex('Gravelly Sand', 'Dario Barresi'), tex('Concrete Wall 008', 'Dario Barresi, Charlotte Baglioni'),
     tex('Rock Face 03', 'Dario Barresi, Rico Cilliers'), tex('Leafy Grass, Withered Grass', 'Charlotte Baglioni'), tex('Sparse Grass, Clay Roof Tiles 02', 'Amal Kumar'),
   ] },
 };

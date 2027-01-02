@@ -83,7 +83,7 @@ export function bakeAll(renderer, quality) {
     vec4 surf(vec2 uv){ float a = tfbm(uv,5,6,3), b = tfbm(uv,90,2,8); vec4 k = cells(uv,60,5,1.0); float pore = smoothstep(0.17,0.08,k.x)*step(0.72,k.z); float v = 0.42+0.22*(a-0.5)*2.0+0.10*(b-0.5); v *= 1.0-0.45*pore; float stain = smoothstep(0.55,0.75,tfbm(uv+0.3,7,5,33)); v *= 1.0-0.20*stain; return vec4(vec3(v,v*0.99,v*0.965), 0.003+0.0009*b-0.002*pore+0.0012*a); }
     float rough(vec2 uv, vec4 s){ return 0.70+0.5*(0.5-s.r); }`);
   return { noise, aniso,
-    asphalt: B.fuse(asphalt, S, ['asphalt_pit_lane', 'clean_asphalt'], { contrast: 1.15, relief: 0.9, high: 0.1, rough: [0.6, 0.95] }),
+    asphalt, // generated aggregate: crisper and more even than the photographs, which read as packed earth at speed
     grass: B.fuse(grass, S, ['leafy_grass', 'sparse_grass', 'withered_grass'], { own: 0.2, contrast: 1.1, relief: 0.9, high: 0.55, rough: [0.6, 0.9] }),
     gravel: B.fuse(gravel, S, ['gravelly_sand'], { own: 0.35, even: 0.95, contrast: 1.15, relief: 1.1, high: 0.4, rough: [0.7, 0.95] }),
     concrete: B.fuse(concrete, Math.min(1024, S), ['concrete_wall_008'], { contrast: 1.1, relief: 1, high: 0.5, rough: [0.45, 0.95] }) };

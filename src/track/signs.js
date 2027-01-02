@@ -44,7 +44,8 @@ export function createSigns(ctx, aniso) {
   tile('arch', 0, 1792, 1024, 256, '#0b6b74', (w, h) => { glyph(g, 'wing', 130, 128, 86, '#f2a93b'); fit(g, 'COSTA HALCYON', w / 2 + 90, 104, 720, 104, 'italic 700', SERIF, 0.05, '#f1ece0'); fit(g, 'GRAND PRIX CIRCUIT', w / 2 + 90, 192, 720, 40, '700', SANS, 0.34, '#f1ece0'); });
   const R = rng(5); for (const [j, c] of [['seatA', '#0e6f78'], ['seatB', '#aaa290']].entries()) tile(c[0], 1024 + j * 512, 1792, 512, 128, '#15191b', (w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = R() < 0.1 ? '#d9d4c6' : c[1]; g.beginPath(); g.roundRect(i * 64 + 5, 10, 54, h - 14, 12); g.fill(); g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(i * 64 + 5, h * 0.72, 54, h * 0.3); g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(i * 64 + 12, 16, 40, 10); } });
   tile('scr', 1024, 1920, 512, 128, '#0a1016', (w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = ['#1d6fa5', '#2fae66', '#d9a441', '#c0301c'][i % 4]; g.fillRect(i * 64 + 6, 10, 52, 8); g.strokeStyle = ['#38e1c6', '#e6ff2a'][i % 2]; g.lineWidth = 3; g.beginPath(); for (let x = 0; x < 52; x += 4) g.lineTo(i * 64 + 6 + x, 70 + Math.sin(x * 0.3 + i * 2) * 22 * R()); g.stroke(); g.fillStyle = '#7f8c96'; for (let q = 0; q < 3; q++) g.fillRect(i * 64 + 6, 100 + q * 8, 20 + R() * 30, 4); } });
-  tile('white', 1536, 1920, 512, 128, '#e9e6dc');
+  tile('white', 1536, 1920, 256, 128, '#e9e6dc');
+  tile('stencil', 1792, 1920, 256, 128, '#8f948f', (w, h) => { g.globalAlpha = 0.78; fit(g, 'HGP 417', w / 2, 46, 214, 54, '900', HEAVY, 0.06, '#20262a'); fit(g, 'PANEL 8 M  ·  RETURN TO STORE B', w / 2, 94, 226, 22, '700', SANS, 0.02, '#20262a'); g.globalAlpha = 1; g.fillStyle = '#8f948f'; for (const x of [70, 128, 186]) g.fillRect(x, 12, 4, 66); });
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = aniso; return { tex, uv, boards };
 }
 

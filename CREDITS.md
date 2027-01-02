@@ -6,8 +6,6 @@ Licence: https://polyhaven.com/license. Credit is not required; thank you to the
 
 | File | Name | Author | Real size (m) | Source |
 |---|---|---|---|---|
-| `asphalt_pit_lane` | Asphalt Pit Lane | Dimitrios Savva | [2.0, 2.0] | https://polyhaven.com/a/asphalt_pit_lane |
-| `clean_asphalt` | Clean Asphalt | Dimitrios Savva | [2.1, 2.1] | https://polyhaven.com/a/clean_asphalt |
 | `gravelly_sand` | Gravelly Sand | Dario Barresi | [2.48, 2.48] | https://polyhaven.com/a/gravelly_sand |
 | `leafy_grass` | Leafy Grass | Charlotte Baglioni | [2.0, 2.0] | https://polyhaven.com/a/leafy_grass |
 | `sparse_grass` | Sparse Grass | Amal Kumar | [2.0, 2.0] | https://polyhaven.com/a/sparse_grass |
