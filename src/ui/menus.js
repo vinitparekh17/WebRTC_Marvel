@@ -5,7 +5,7 @@ const CIRCUIT = 'Costa Halcyon';
 export const LEVELS = [[0.1, 'Beginner', 'Opponents lap in about 1:35, and wait if you are slower. For a first race.'], [0.35, 'Casual', 'Laps of about 1:26. They brake early and leave you room.'], [0.6, 'Club', 'Laps of about 1:23. Clean laps are enough to win.'], [0.8, 'Pro', 'Laps of about 1:20. Quick to attack: you need the racing line, boost and DRS.'], [1, 'Elite', 'Laps of about 1:17, near the limit of the car all the way round.']];
 /** Brake help follows the difficulty until the player has switched it: on at Beginner, off above. */
 export const brakeOn = (prefs, p) => prefs.assists[p].brake ?? prefs.level <= LEVELS[0][0];
-const BRAKE_NOTE = 'Slows the car enough for each corner. On at Beginner unless you change it. Braking yourself is quicker. Phones have their own switch.';
+const BRAKE_NOTE = 'Slows the car enough for each corner. On at Beginner unless you change it. Good drivers are quicker without it. Phones have their own switch.';
 const ASSISTS = [['abs', 'Anti-lock brakes'], ['tc', 'Traction control'], ['steer', 'Steering help'], ['autoGear', 'Automatic gears'], ['lift', 'Ease off for corners'], ['brake', 'Brake help'], ['line', 'Racing line']];
 const MODES = { single: 'Single race', versus: 'Two players', auto: 'Auto drive' };
 const head = (title, sub) => h('header.top', null, h('h1', null, title), sub ? h('p', null, sub) : null);
