@@ -20,10 +20,12 @@ static float smp(const float*v,float x,float y,float z){x-=floorf(x);y-=floorf(y
 #define V(i,j,k) v[((k)*N+(j))*N+(i)]
   return (1-c)*((1-b)*((1-a)*V(X,Y,Z)+a*V(X1,Y,Z))+b*((1-a)*V(X,Y1,Z)+a*V(X1,Y1,Z)))+c*((1-b)*((1-a)*V(X,Y,Z1)+a*V(X1,Y,Z1))+b*((1-a)*V(X,Y1,Z1)+a*V(X1,Y1,Z1)));}
 static const float R=6360e3f,B=1150,T=3300;static float S[3];
+static const float art[4][4]={{5397,3814,1500,-0.20f},{9739,-613,1500,-0.20f},{-13894,-832,1500,-0.20f},{-5995,12234,1500,-0.20f}}; // by hand: four thin stray scraps cleared (x, z, radius, coverage)
 static float cover(float x,float z){ // where the cumulus lives: inland build-ups, scattered over the sea, clearer around the sun
   float d=sqrtf(x*x+z*z)+1,far=sm(12000,40000,d)*.17f,c=smp(base,x/52000+.31f,.13f,z/52000+.7f)*(.42f+far*.4f)+smp(base,x/19000+.1f,.57f,z/19000+.2f)*(.35f+far*.6f)+smp(base,x/8200+.3f,.27f,z/8200+.6f)*(.23f-far);
+  float hand=0;for(int i=0;i<4;i++){float u=x-art[i][0],w=z-art[i][1];hand+=art[i][3]*expf(-(u*u+w*w)/(art[i][2]*art[i][2]));}
   float inland=sm(2000,-16000,z),sun=(x*S[0]+z*S[2])/(d*sqrtf(S[0]*S[0]+S[2]*S[2]));
-  return c+.10f*inland-.16f*sm(.72f,.97f,sun)*sm(16000,3000,d)-.022f*sm(14000,45000,d)-.05f*sm(5000,1500,d)-.075f;}
+  return c+.10f*inland-.16f*sm(.72f,.97f,sun)*sm(16000,3000,d)-.022f*sm(14000,45000,d)-.05f*sm(5000,1500,d)-.075f+hand;}
 static float dens(float x,float y,float z,float h,float cov,int fine){ // a solid mound (coverage x height) whose surface is displaced by billows: no thin sheets, hooks or orphaned scraps
   float e=(cov-.535f)*3.6f;e-=.16f*(1-sm(.08f,.4f,e));if(e<=0)return 0;float wob=(smp(base,x/2600+.2f,.37f,z/2600)-.5f)*260;
   float g=(h-B-wob-90)/(T-B-120);if(g<=-.02f||g>=1)return 0;float W=700,er=(.25f*(cover(x+W,z)+cover(x-W,z)+cover(x,z+W)+cover(x,z-W))-.535f)*3.6f,eh=cl(fminf(e,er*1.05f+.02f),0,1),H=.10f+.90f*powf(eh*.95f,1.3f),q=g/H;if(q>=1.25f)return 0;

@@ -19,7 +19,7 @@ vec3 vpos(vec2 uv,float z){ return vec3((uv*2.-1.)*proj.xy*z,-z); }
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
 `;
 const AO = COMMON + /* glsl */`
-uniform float radius;
+uniform float radius,seed;
 void main(){
   vec2 vUv0=snap(vUv); float z=zAt(vUv0); if(z>220.){ gl_FragColor=vec4(1.); return; }
   vec3 P=vpos(vUv0,z); vec2 t=proj.zw;
@@ -27,7 +27,7 @@ void main(){
   vec3 dx=abs(zl-z)<abs(zr-z)?P-vpos(vUv0-vec2(t.x,0.),zl):vpos(vUv0+vec2(t.x,0.),zr)-P,dy=abs(zd-z)<abs(zu-z)?P-vpos(vUv0-vec2(0.,t.y),zd):vpos(vUv0+vec2(0.,t.y),zu)-P;
   vec3 N=normalize(cross(dx,dy)),V=normalize(-P);
   float rp=radius/(z*proj.y*2.); rp=min(rp,.11); if(rp<t.y*1.5){ gl_FragColor=vec4(1.); return; } float R=rp*z*proj.y*2.;
-  vec2 q=mod(floor(gl_FragCoord.xy),4.); float n1=fract((q.x*4.+q.y)*.6180340+q.x*.25),n2=(mod(q.x+2.*q.y,4.)+.5)/4.,vis=0.;
+  vec2 q=mod(floor(gl_FragCoord.xy),4.); float n1=fract((q.x*4.+q.y)*.6180340+q.x*.25),n2=(mod(q.x+2.*q.y,4.)+.5)/4.,vis=0.; n1=fract(n1+seed*.618034); n2=fract(n2+seed*.381966); // a new pattern every frame: the temporal resolve averages it
   for(int s=0;s<SLICES;s++){
     float a=(float(s)+n1)*3.14159265/float(SLICES); vec2 w=vec2(cos(a),sin(a)); vec3 D=vec3(w,0.),O=D-dot(D,V)*V,X=normalize(cross(D,V)),Np=N-X*dot(N,X); float ln=max(length(Np),1e-4);
     float cn=clamp(dot(Np,V)/ln,-1.,1.),n=sign(dot(O,Np))*acos(cn); float h[2];
@@ -45,12 +45,12 @@ void main(){ // half res: denoised AO x soft contact occlusion under every car
   #ifndef SHOWBAD
   if(!(a>=0.&&a<=1.01)) continue;
   #endif
-  s+=a*k; w+=k; } ao=s/w; }
+  s+=a*k; w+=k; } ao=s/w; ao=mix(max(ao,.72),ao,smoothstep(2.,7.,w)); /* blades and wires that agree with none of their neighbours cannot be trusted to be dark */ }
   #ifndef SHOWBAD
   if(!(ao>=0.&&ao<=1.01)) ao=1.; /* a one-pixel blade can have no normal: that is no reason to paint it black */
   #endif
   if(z<400.){ vec3 P=mat3(invView)*vpos(u,z); for(int i=0;i<${MAX_CARS};i++){ if(i>=cars) break; vec3 l=(carInv[i]*vec4(P,1.)).xyz; if(dot(l,l)>30.) continue; vec2 e=max(abs(l.xz-vec2(0.,.05))-vec2(.62,2.1),0.); occ*=1.-.62*exp(-dot(e,e)*3.2)*smoothstep(.16,.02,abs(l.y)); } }
-  gl_FragColor=vec4(ao*occ,z,0.,1.);
+  gl_FragColor=vec4(ao,z,occ,1.); // r: occlusion, averaged over time in the resolve. b: the shadow pool under each car, applied afterwards because it moves with the car
 }`;
 const VEL = COMMON + /* glsl */`
 uniform sampler2D tColor; uniform mat4 invView,prevVP,carInv[${MAX_CARS}],carPrev[${MAX_CARS}]; uniform vec3 camDelta; uniform int cars,sharpCars;
@@ -63,14 +63,16 @@ void main(){ // full res, so silhouettes are exact. xy = motion since the last d
   vec4 c=prevVP*vec4(Q+camDelta,1.); gl_FragColor=vec4(c.w>.05?vUv-(c.xy/c.w*.5+.5):vec2(0.),k,z);
 }`;
 const TAA = COMMON + /* glsl */`
-uniform sampler2D tColor,tHist,tG; uniform vec2 gSize; uniform float mode; uniform mat4 holdVP,invView; uniform vec3 holdDelta; // mode 0 reset, 1 follow the velocity buffer, 2 same instant drawn again
+uniform sampler2D tColor,tHist,tG,tAB; uniform vec2 gSize,abSize; uniform float mode; uniform mat4 holdVP,invView; uniform vec3 holdDelta; // mode 0 reset, 1 follow the velocity buffer, 2 same instant drawn again
+vec3 shade(vec3 c,float ao){ float l=dot(c,vec3(.2126,.7152,.0722)); ao=mix(ao,1.,.4*smoothstep(.15,1.2,l)); vec3 t=clamp(c/(l+.02),0.,2.)*.12; return c*mix(vec3(ao),vec3(1.),t*(1.-ao)); } // sunlit surfaces keep most of their light; tinted bounce in the creases
+float aoNear(vec2 uv,float z){ vec2 f=uv*abSize-.5,b=floor(f); ivec2 m=ivec2(abSize)-1; float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tAB,clamp(ivec2(b)+o,ivec2(0),m),0); vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-3,1.-abs(s.g-z)/z*30.); ao+=s.r*w; wa+=w; } return ao/wa; }
 vec3 enc(vec3 c){ c=any(isnan(c))||any(isinf(c))?vec3(0.):max(c,0.); c/=1.+max(c.r,max(c.g,c.b)); return vec3(dot(c,vec3(.25,.5,.25)),c.r*.5-c.b*.5,-c.r*.25+c.g*.5-c.b*.25); }
 vec3 dec(vec3 y){ float t=y.x-y.z; vec3 c=max(vec3(t+y.y,y.x+y.z,t-y.y),0.); return c/max(1.-max(c.r,max(c.g,c.b)),.0004); }
 vec3 hist(vec2 uv){ // 5-tap Catmull-Rom keeps the picture crisp after many reprojections
   vec2 p=uv/proj.zw,c=floor(p-.5)+.5,f=p-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w=w1+w2,a=(c-1.)*proj.zw,b=(c+2.)*proj.zw,m=(c+w2/w)*proj.zw;
   vec4 s=vec4(enc(textureLod(tHist,vec2(m.x,a.y),0.).rgb),1.)*w.x*w0.y+vec4(enc(textureLod(tHist,vec2(a.x,m.y),0.).rgb),1.)*w0.x*w.y+vec4(enc(textureLod(tHist,m,0.).rgb),1.)*w.x*w.y+vec4(enc(textureLod(tHist,vec2(b.x,m.y),0.).rgb),1.)*w3.x*w.y+vec4(enc(textureLod(tHist,vec2(m.x,b.y),0.).rgb),1.)*w.x*w3.y; return s.rgb/s.a; }
 void main(){
-  vec3 m=vec3(0.),q=vec3(0.),c=vec3(0.),lo=vec3(9.),hi=vec3(-9.); float cnt=0.,rim=9.,r0=9.; bool good=true; for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ vec3 t=textureLod(tColor,vUv+vec2(x,y)*proj.zw,0.).rgb; bool ok=!(any(isnan(t))||any(isinf(t))); if(x==0&&y==0) good=ok; if(!ok) continue; vec3 s=enc(t); if(x==0&&y==0) c=s; else if(s.x<r0){ rim=r0; r0=s.x; } else rim=min(rim,s.x); cnt+=1.; m+=s; q+=s*s; lo=min(lo,s); hi=max(hi,s); } if(cnt<.5){ gl_FragColor=vec4(0.,0.,0.,1.); return; } m/=cnt; q/=cnt; if(!good) c=m; if(c.x<rim*.55&&good){ m-=c/cnt; q-=c*c/cnt; m*=cnt/(cnt-1.); q*=cnt/(cnt-1.); c*=rim/max(c.x,1e-4); if(c.x<=0.||rim<1e-4||c.x>rim*1.01) c=m; lo.x=max(lo.x,rim); } /* darker than seven of its eight neighbours (they come in pairs too): a broken blade edge, not detail */ /* one broken sample is filled from its neighbours instead of turning black */
+  vec3 m=vec3(0.),q=vec3(0.),c=vec3(0.),lo=vec3(9.),hi=vec3(-9.); float cnt=0.,rim=9.,r0=9.; bool good=true; for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){ vec3 t=textureLod(tColor,vUv+vec2(x,y)*proj.zw,0.).rgb; bool ok=!(any(isnan(t))||any(isinf(t))); if(x==0&&y==0) good=ok; if(!ok) continue; vec2 at=vUv+vec2(x,y)*proj.zw; t=shade(t,aoNear(at,zAt(at))); vec3 s=enc(t); if(x==0&&y==0) c=s; else if(s.x<r0){ rim=r0; r0=s.x; } else rim=min(rim,s.x); cnt+=1.; m+=s; q+=s*s; lo=min(lo,s); hi=max(hi,s); } if(cnt<.5){ gl_FragColor=vec4(0.,0.,0.,1.); return; } m/=cnt; q/=cnt; if(!good) c=m; if(c.x<rim*.55&&good){ m-=c/cnt; q-=c*c/cnt; m*=cnt/(cnt-1.); q*=cnt/(cnt-1.); c*=rim/max(c.x,1e-4); if(c.x<=0.||rim<1e-4||c.x>rim*1.01) c=m; lo.x=max(lo.x,rim); } /* darker than seven of its eight neighbours (they come in pairs too): a broken blade edge, not detail */ /* one broken sample is filled from its neighbours instead of turning black */
   #ifdef SHOWBAD
   if(!good){ gl_FragColor=vec4(9.,0.,9.,1.); return; }
   #endif
@@ -85,7 +87,7 @@ const LENS = COMMON + /* glsl */`
 uniform sampler2D tColor,tG; uniform vec2 gSize; uniform vec3 dof; uniform float aoOn,seed,shutter;
 uniform sampler2D tAB; uniform vec2 abSize; uniform float dofR;
 vec4 gb(vec2 uv){ return texelFetch(tG,clamp(ivec2(uv*gSize),ivec2(0),ivec2(gSize)-1),0); }
-float abAt(vec2 uv){ return texelFetch(tAB,clamp(ivec2(uv*abSize),ivec2(0),ivec2(abSize)-1),0).r; }
+float abAt(vec2 uv){ return texelFetch(tAB,clamp(ivec2(uv*abSize),ivec2(0),ivec2(abSize)-1),0).b; }
 vec2 streak(vec4 g){ if(g.z>.5&&g.z<1.5) return vec2(0.); float far=smoothstep(35.,120.,g.w); vec2 v=g.xy*shutter/proj.zw*(g.z>1.5&&g.z<2.5?.5:mix(1.,.62,far)); float L=length(v); return v*min(1.,mix(.042,.026,far)/proj.w/max(L,1e-4)); } // pixels: at most 4.2% of the height on the road and verges, 2.6% on far boards so they stay readable
 vec3 safe(vec3 c){ return any(isnan(c))||any(isinf(c))?vec3(0.):clamp(c,0.,3000.); } // one bad pixel from any material must not poison the bloom pyramid
 float coc(float z){ return min(dof.y,dof.x*max(0.,abs(1./dof.z-1./z)-dofR/(dof.z*dof.z))*(z>dof.z?1.:.35)); } // dofR metres either side of the subject are fully sharp
@@ -93,7 +95,7 @@ vec3 shade(vec3 c,float ao){ float l=dot(c,vec3(.2126,.7152,.0722)); ao=mix(ao,1
 void main(){
   vec3 c=safe(textureLod(tColor,vUv,0.).rgb); float z=zAt(vUv);
   vec4 g=gb(vUv); vec2 f=vUv*abSize-.5,b=floor(f); ivec2 m=ivec2(abSize)-1; // depth-aware AO out of the 4 half-res neighbours keeps silhouettes clean
-  float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tAB,clamp(ivec2(b)+o,ivec2(0),m),0); vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-4,1.-abs(s.g-z)/z*30.); ao+=s.r*w; wa+=w; } ao/=wa;
+  float ao=0.,wa=0.; for(int k=0;k<4;k++){ ivec2 o=ivec2(k&1,k>>1); vec4 s=texelFetch(tAB,clamp(ivec2(b)+o,ivec2(0),m),0); vec2 w2=mix(1.-fract(f),fract(f),vec2(o)); float w=w2.x*w2.y*max(1e-4,1.-abs(s.g-z)/z*30.); ao+=s.b*w; wa+=w; } ao/=wa;
   #ifdef SHOWBAD
   if(!(ao>=0.&&ao<=1.01)){ gl_FragColor=vec4(9.,0.,9.,0.); return; }
   #endif
@@ -158,11 +160,11 @@ export function createPost({ renderer, quality, sunIrradiance }) {
   const shared = { tDepth: { value: null }, proj: { value: new THREE.Vector4() }, nf: { value: new THREE.Vector2() } };
   const mat = (fragmentShader, uniforms, defines = {}, vertexShader = VERT) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, toneMapped: false, fog: false });
   const V = (v) => ({ value: v }), v2 = () => V(new THREE.Vector2()), aoOn = V(Q > 0 ? 1 : 0), seed = V(0), shutter = V(0), mats4 = () => V(Array.from({ length: MAX_CARS }, () => new THREE.Matrix4()));
-  const ao = mat(AO, { ...shared, radius: V(1.5) }, { SLICES: 2, STEPS: Q > 2 ? 5 : Q > 1 ? 4 : 3 });
+  const ao = mat(AO, { ...shared, seed, radius: V(1.5) }, { SLICES: 2, STEPS: Q > 2 ? 5 : Q > 1 ? 4 : 3 });
   const carInv = mats4(), invView = V(new THREE.Matrix4()), nCars = V(0);
   const aob = mat(AOB, { ...shared, tAO: V(null), aoTexel: v2(), invView, carInv, cars: nCars, aoOn });
   const gbuf = mat(VEL, { ...shared, tColor: V(null), invView, prevVP: V(new THREE.Matrix4()), carInv, carPrev: mats4(), camPos: V(new THREE.Vector3()), camDelta: V(new THREE.Vector3()), cars: nCars, sharpCars: V(1), shutter });
-  const taa = mat(TAA, { ...shared, tColor: V(null), tHist: V(null), tG: V(null), gSize: v2(), mode: V(0), holdVP: V(null), invView: V(null), holdDelta: V(null) });
+  const taa = mat(TAA, { ...shared, tAB: V(null), abSize: v2(), tColor: V(null), tHist: V(null), tG: V(null), gSize: v2(), mode: V(0), holdVP: V(null), invView: V(null), holdDelta: V(null) });
   const lens = mat(LENS, { ...shared, tColor: V(null), tG: V(null), gSize: v2(), tAB: V(null), abSize: v2(), dofR: V(5), dof: V(new THREE.Vector3(0, 0.008, 10)), aoOn, seed, shutter }, { TAPS: Q > 2 ? 32 : Q > 1 ? 24 : 0 });
   const down = mat(DOWN, { t: V(null), px: v2(), first: V(0) }), up = mat(UP, { t: V(null), px: v2(), gain: V(1) }); up.blending = THREE.CustomBlending; up.blendSrc = THREE.OneFactor; up.blendDst = THREE.OneFactor; up.transparent = true;
   const sun = V(new THREE.Vector4()), aspect = V(1), comp = mat(COMP, { tDepth: shared.tDepth, tColor: V(null), tBloom: V(null), sun, sunCol: V(sunIrradiance), aspect, exposure: V(1.0), bloom: V(0.05), vignette: V(0.3) }, { BLOOM_NORM: (Q > 1 ? 3.4 : 2.9).toFixed(1) }, COMP_V);
@@ -189,7 +191,7 @@ export function createPost({ renderer, quality, sunIrradiance }) {
     pass(ao, aoRT);
     const g = gbuf.uniforms; g.tColor.value = sceneRT.texture; motion.fill(g, camera); aob.uniforms.tAO.value = aoRT.texture; aob.uniforms.aoTexel.value.set(1 / aoRT.width, 1 / aoRT.height); pass(aob, abRT); pass(gbuf, gRT);
     if (!past.b || past.b.width !== w || past.b.height !== h) { past.b?.dispose(); past.b = new THREE.WebGLRenderTarget(w, h, half); } // history of another size still works, it is read by uv
-    const t = taa.uniforms; t.tColor.value = sceneRT.texture; t.tHist.value = past.a?.texture || null; t.tG.value = gRT.texture; t.gSize.value.set(gRT.width, gRT.height); t.mode.value = !past.a || motion.history === 'reset' || debug.mode === 0 ? 0 : motion.history === 'flow' ? 1 : 2; t.holdVP.value = motion.holdVP; t.holdDelta.value = motion.holdDelta; t.invView.value = camera.matrixWorld; pass(taa, past.b);
+    const t = taa.uniforms; t.tAB.value = abRT.texture; t.abSize.value.set(abRT.width, abRT.height); t.tColor.value = sceneRT.texture; t.tHist.value = past.a?.texture || null; t.tG.value = gRT.texture; t.gSize.value.set(gRT.width, gRT.height); t.mode.value = !past.a || motion.history === 'reset' || debug.mode === 0 ? 0 : motion.history === 'flow' ? 1 : 2; t.holdVP.value = motion.holdVP; t.holdDelta.value = motion.holdDelta; t.invView.value = camera.matrixWorld; pass(taa, past.b);
     const now = past.b; past.b = past.a; past.a = now;
     const l = lens.uniforms; l.tColor.value = now.texture; l.tG.value = gRT.texture; l.gSize.value.set(gRT.width, gRT.height); l.tAB.value = abRT.texture; l.abSize.value.set(abRT.width, abRT.height); l.dofR.value = focus?.range || 5;
     if (Q > 1 && focus) l.dof.value.set((focus.aperture || 0) / ty, 0.007, Math.max(1, focus.distance)); else l.dof.value.x = 0;
